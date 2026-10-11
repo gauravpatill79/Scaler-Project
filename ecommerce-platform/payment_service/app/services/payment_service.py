@@ -69,7 +69,14 @@ class PaymentService:
                 PaymentEvent(
                     PaymentEventType.PAYMENT_COMPLETED,
                     payment.id,
-                    {"order_id": order_id, "amount": str(amount), "gateway_reference": result.gateway_reference},
+                    {
+                        "order_id": order_id,
+                        "amount": str(amount),
+                        "currency": currency,
+                        "method": method_enum.value,
+                        "gateway_reference": result.gateway_reference,
+                        "receipt_number": payment.receipt_number,
+                    },
                 ),
             )
         else:

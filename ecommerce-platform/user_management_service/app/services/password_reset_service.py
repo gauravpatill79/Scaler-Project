@@ -48,7 +48,7 @@ class PasswordResetService:
             UserEvent(
                 event_type=UserEventType.PASSWORD_RESET_REQUESTED,
                 user_id=user.id,
-                payload={"email": user.email},  # Notification Service sends the actual email
+                payload={"email": user.email, "reset_token": raw_token},
             ),
         )
         return raw_token

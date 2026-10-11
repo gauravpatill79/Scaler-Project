@@ -93,6 +93,15 @@ class OrderService:
                     "total_amount": str(order.total()),
                     "currency": order.currency,
                     "payment_method": payment_method,
+                    "items": [
+                        {
+                            "product_id": item.product_id,
+                            "name": item.name_snapshot,
+                            "quantity": item.quantity,
+                            "price": str(item.price_snapshot),
+                        }
+                        for item in order.items
+                    ],
                 },
             ),
         )
