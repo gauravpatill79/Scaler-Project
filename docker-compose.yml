@@ -160,6 +160,20 @@ services:
         condition: service_healthy
     healthcheck: *http-healthcheck
 
+  product-catalog-consumer:
+    build: ./ecommerce-platform/product_catalog_service
+    command: ["python", "-m", "app.consumer"]
+    environment:
+      <<: *service-env
+      DB_NAME: product_catalog_db
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
+    depends_on:
+      <<: *infra-ready
+      elasticsearch:
+        condition: service_healthy
+    healthcheck: *worker-healthcheck
+
   cart-service:
     build: ./ecommerce-platform/cart_service
     environment:

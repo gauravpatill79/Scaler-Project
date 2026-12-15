@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 import mysql.connector
+from mysql.connector.constants import ClientFlag
 from mysql.connector.pooling import MySQLConnectionPool
 
 
@@ -24,6 +25,10 @@ class Database:
             password=os.getenv("DB_PASSWORD", ""),
             database=os.getenv("DB_NAME", "product_catalog_db"),
             autocommit=False,
+            # rowcount reports matched rather than changed rows, so an update
+            # that leaves a value unchanged (same price again) is not
+            # mistaken for a missing product.
+            client_flags=[ClientFlag.FOUND_ROWS],
         )
 
     @classmethod

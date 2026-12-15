@@ -98,6 +98,14 @@ def publish_product(product_id: str, service: ProductService = Depends(get_produ
         raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
 
 
+@router.post("/products/{product_id}/discontinue", response_model=ProductResponse)
+def discontinue_product(product_id: str, service: ProductService = Depends(get_product_service)):
+    try:
+        return _to_response(service.discontinue_product(product_id))
+    except DomainError as exc:
+        raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
+
+
 @router.post("/categories", response_model=CategoryResponse, status_code=201)
 def create_category(req: CreateCategoryRequest, service: CategoryService = Depends(get_category_service)):
     try:

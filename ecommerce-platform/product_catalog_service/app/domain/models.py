@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from app.domain.enums import ProductStatus
+from app.domain.enums import HoldStatus, ProductStatus
 from app.domain.exceptions import InsufficientStockError, InvalidPriceError
 
 
@@ -41,6 +41,19 @@ class ProductSpecification:
     product_id: str
     spec_key: str
     spec_value: str
+
+
+@dataclass(frozen=True)
+class ReservationOutcome:
+    """Result of reserving or releasing an order's stock. `changed` is False
+    when the call was a no-op because the order's hold already existed in a
+    final or matching state (redelivery)."""
+
+    order_id: str
+    status: HoldStatus
+    changed: bool
+    quantities: dict[str, int] = field(default_factory=dict)
+    unavailable_product_ids: tuple[str, ...] = ()
 
 
 @dataclass
