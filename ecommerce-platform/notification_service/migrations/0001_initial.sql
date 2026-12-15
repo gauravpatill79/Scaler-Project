@@ -8,11 +8,6 @@
 -- resolved here instead of calling the other services synchronously.
 -- =====================================================================
 
-CREATE DATABASE IF NOT EXISTS notification_service_db
-    CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-
-USE notification_service_db;
-
 CREATE TABLE IF NOT EXISTS user_contacts (
     user_id     CHAR(36)     NOT NULL PRIMARY KEY,
     email       VARCHAR(255) NOT NULL,

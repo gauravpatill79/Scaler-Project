@@ -8,11 +8,6 @@
 -- with the gateway/PSP, which is standard PCI-DSS scope reduction practice.
 -- =====================================================================
 
-CREATE DATABASE IF NOT EXISTS payment_service_db
-    CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-
-USE payment_service_db;
-
 -- ---------------------------------------------------------------------
 -- payments: one row per order — order_id is unique, which is also the
 -- idempotency guard against a redelivered order.created event.
@@ -55,14 +50,3 @@ CREATE TABLE IF NOT EXISTS payment_transactions (
         REFERENCES payments (id) ON DELETE CASCADE
 ) ENGINE = InnoDB;
 
--- ---------------------------------------------------------------------
--- order_cancellations: written when order.cancelled is consumed, before
--- the payment row is inspected. process_payment refuses to charge a
--- cancelled order and re-checks after charging, so a cancellation that
--- arrives before, during, or after the charge never leaves a customer
--- charged for a cancelled order.
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS order_cancellations (
-    order_id      CHAR(36)  NOT NULL PRIMARY KEY,
-    cancelled_at  DATETIME  NOT NULL DEFAULT CURRENT_TIMESTAMP
-) ENGINE = InnoDB;

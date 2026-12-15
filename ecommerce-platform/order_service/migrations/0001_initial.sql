@@ -3,11 +3,6 @@
 -- Database: order_service_db
 -- =====================================================================
 
-CREATE DATABASE IF NOT EXISTS order_service_db
-    CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-
-USE order_service_db;
-
 -- ---------------------------------------------------------------------
 -- orders: one row per order, address embedded (no separate address
 -- book in this service — User Management owns the user's saved

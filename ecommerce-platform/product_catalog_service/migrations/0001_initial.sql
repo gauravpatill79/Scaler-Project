@@ -5,11 +5,6 @@
 -- read index kept in sync via ProductService (see SearchIndexer).
 -- =====================================================================
 
-CREATE DATABASE IF NOT EXISTS product_catalog_db
-    CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-
-USE product_catalog_db;
-
 -- ---------------------------------------------------------------------
 -- categories: self-referential tree (Composite-style hierarchy) (2.1)
 -- ---------------------------------------------------------------------

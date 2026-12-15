@@ -24,8 +24,8 @@ x-worker-healthcheck: &worker-healthcheck
   start_period: 20s
 
 x-infra-ready: &infra-ready
-  mysql:
-    condition: service_healthy
+  migrate:
+    condition: service_completed_successfully
   kafka-init:
     condition: service_completed_successfully
 
@@ -39,17 +39,25 @@ services:
     ports: ["127.0.0.1:3306:3306"]
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./ecommerce-platform/user_management_service/app/infrastructure/db/schema.sql:/docker-entrypoint-initdb.d/01-user_management.sql:ro
-      - ./ecommerce-platform/product_catalog_service/app/infrastructure/db/schema.sql:/docker-entrypoint-initdb.d/02-product_catalog.sql:ro
-      - ./ecommerce-platform/order_service/app/infrastructure/db/schema.sql:/docker-entrypoint-initdb.d/03-order.sql:ro
-      - ./ecommerce-platform/payment_service/app/infrastructure/db/schema.sql:/docker-entrypoint-initdb.d/04-payment.sql:ro
-      - ./ecommerce-platform/notification_service/app/infrastructure/db/schema.sql:/docker-entrypoint-initdb.d/05-notification.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent && mysql -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD -e 'USE notification_service_db'"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
       interval: 5s
       timeout: 5s
       retries: 30
       start_period: 20s
+
+  migrate:
+    build: ./infra/mysql
+    environment:
+      DB_HOST: mysql
+      DB_USER: root
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+    volumes:
+      - ./ecommerce-platform:/ecommerce-platform:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
 
   kafka:
     image: apache/kafka:4.3.2
