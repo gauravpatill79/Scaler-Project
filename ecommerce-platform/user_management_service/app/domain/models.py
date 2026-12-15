@@ -75,6 +75,24 @@ class PasswordResetToken:
 
 
 @dataclass
+class UserSession:
+    """A refresh-token session. Only the SHA-256 of the opaque token is
+    stored, so a database leak does not yield usable refresh tokens."""
+
+    user_id: str
+    refresh_token_hash: str
+    expires_at: datetime
+    id: str = field(default_factory=_new_id)
+    revoked: bool = False
+    user_agent: str | None = None
+    ip_address: str | None = None
+    created_at: datetime = field(default_factory=_utcnow)
+
+    def is_expired(self) -> bool:
+        return _utcnow() >= self.expires_at
+
+
+@dataclass
 class User:
     email: str
     id: str = field(default_factory=_new_id)

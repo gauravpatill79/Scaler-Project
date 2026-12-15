@@ -5,9 +5,9 @@ import secrets
 
 from app.domain.enums import UserEventType
 from app.domain.exceptions import InvalidOrExpiredTokenError, WeakPasswordError
-from app.infrastructure.messaging.event_publisher import EventPublisher, UserEvent
+from app.infrastructure.messaging.event_publisher import EventPublisher, UserEvent, publish_safely
 from app.infrastructure.security.password_hasher import PasswordHasher
-from app.repository.interfaces import PasswordResetRepository, UserRepository
+from app.repository.interfaces import PasswordResetRepository, SessionRepository, UserRepository
 from app.services.user_service import MIN_PASSWORD_LENGTH
 
 
@@ -24,11 +24,13 @@ class PasswordResetService:
         reset_repo: PasswordResetRepository,
         hasher: PasswordHasher,
         publisher: EventPublisher,
+        session_repo: SessionRepository,
     ):
         self._user_repo = user_repo
         self._reset_repo = reset_repo
         self._hasher = hasher
         self._publisher = publisher
+        self._sessions = session_repo
 
     def request_reset(self, email: str) -> str | None:
         """Returns the raw token to embed in the emailed reset link.
@@ -43,7 +45,8 @@ class PasswordResetService:
         reset_token = user.new_reset_token(user.id, _hash_token(raw_token))
         self._reset_repo.save(reset_token)
 
-        self._publisher.publish(
+        publish_safely(
+            self._publisher,
             UserEventType.PASSWORD_RESET_REQUESTED.value,
             UserEvent(
                 event_type=UserEventType.PASSWORD_RESET_REQUESTED,
@@ -65,13 +68,20 @@ class PasswordResetService:
         if user is None:
             raise InvalidOrExpiredTokenError("password reset token")
 
+        # Claim the token before changing anything: of two concurrent
+        # confirms with the same link, only the one that flips `used` may
+        # set the password.
+        if not self._reset_repo.mark_used(token.id):
+            raise InvalidOrExpiredTokenError("password reset token")
+
         user.set_password_hash(self._hasher.hash(new_password))
         self._user_repo.save(user)
+        # Whoever triggered the reset may have done so because the account
+        # was compromised, so existing refresh tokens must stop working.
+        self._sessions.revoke_all_for_user(user.id)
 
-        token.mark_used()
-        self._reset_repo.mark_used(token.id)
-
-        self._publisher.publish(
+        publish_safely(
+            self._publisher,
             UserEventType.PASSWORD_RESET_COMPLETED.value,
             UserEvent(event_type=UserEventType.PASSWORD_RESET_COMPLETED, user_id=user.id, payload={}),
         )

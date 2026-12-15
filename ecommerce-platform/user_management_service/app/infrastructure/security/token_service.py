@@ -17,6 +17,10 @@ class TokenService(ABC):
     @abstractmethod
     def decode(self, token: str) -> dict: ...
 
+    @property
+    @abstractmethod
+    def access_ttl_seconds(self) -> int: ...
+
 
 class JWTTokenService(TokenService):
     """Stateless auth tokens. Session revocation, if needed, is handled by
@@ -28,6 +32,10 @@ class JWTTokenService(TokenService):
         self._secret = secret or os.getenv("JWT_SECRET", "change-me-in-production")
         self._algorithm = algorithm
         self._ttl_minutes = ttl_minutes
+
+    @property
+    def access_ttl_seconds(self) -> int:
+        return self._ttl_minutes * 60
 
     def issue_access_token(self, user: User) -> str:
         now = datetime.now(timezone.utc)

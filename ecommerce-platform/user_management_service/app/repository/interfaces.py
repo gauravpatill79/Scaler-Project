@@ -8,12 +8,18 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-from app.domain.models import PasswordResetToken, SocialAccount, User, UserProfile
+from app.domain.models import PasswordResetToken, SocialAccount, User, UserProfile, UserSession
 
 
 class UserRepository(ABC):
     @abstractmethod
-    def save(self, user: User) -> None: ...
+    def add(self, user: User) -> None:
+        """Inserts a new user; raises UserAlreadyExistsError if the email is
+        taken. Never modifies an existing row."""
+
+    @abstractmethod
+    def save(self, user: User) -> None:
+        """Updates an existing user by id."""
 
     @abstractmethod
     def find_by_id(self, user_id: str) -> User | None: ...
@@ -49,4 +55,22 @@ class PasswordResetRepository(ABC):
     def find_valid_by_hash(self, token_hash: str) -> PasswordResetToken | None: ...
 
     @abstractmethod
-    def mark_used(self, token_id: str) -> None: ...
+    def mark_used(self, token_id: str) -> bool:
+        """Marks the token used only if it is still unused; returns whether
+        this caller claimed it, so a token can be redeemed once."""
+
+
+class SessionRepository(ABC):
+    @abstractmethod
+    def add(self, session: UserSession) -> None: ...
+
+    @abstractmethod
+    def find_by_token_hash(self, token_hash: str) -> UserSession | None: ...
+
+    @abstractmethod
+    def revoke_if_active(self, session_id: str) -> bool:
+        """Revokes the session only if it is not already revoked; returns
+        whether this caller performed the revocation."""
+
+    @abstractmethod
+    def revoke_all_for_user(self, user_id: str) -> int: ...

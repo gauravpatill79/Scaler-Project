@@ -1,12 +1,18 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from app.api.dependencies import get_auth_service, get_password_reset_service, get_user_service
+from app.api.dependencies import (
+    get_auth_service,
+    get_password_reset_service,
+    get_session_service,
+    get_user_service,
+)
 from app.api.schemas import (
     ConfirmPasswordResetRequest,
     LoginRequest,
     ProfileResponse,
+    RefreshRequest,
     RegisterRequest,
     RequestPasswordResetRequest,
     TokenResponse,
@@ -17,6 +23,7 @@ from app.domain.enums import AuthProviderType
 from app.domain.exceptions import DomainError
 from app.services.auth_service import AuthService
 from app.services.password_reset_service import PasswordResetService
+from app.services.session_service import SessionService, TokenPair
 from app.services.user_service import UserService
 
 router = APIRouter(prefix="/api/v1/users", tags=["User Management"])
@@ -31,15 +38,41 @@ def register(req: RegisterRequest, service: UserService = Depends(get_user_servi
     return UserResponse(id=user.id, email=user.email, status=user.status.value, created_at=user.created_at)
 
 
+def _token_response(pair: TokenPair) -> TokenResponse:
+    return TokenResponse(access_token=pair.access_token, refresh_token=pair.refresh_token, expires_in=pair.expires_in)
+
+
+def _client(request: Request) -> tuple[str | None, str | None]:
+    return request.headers.get("user-agent"), request.client.host if request.client else None
+
+
 @router.post("/login", response_model=TokenResponse)
-def login(req: LoginRequest, service: AuthService = Depends(get_auth_service)):
+def login(req: LoginRequest, request: Request, service: AuthService = Depends(get_auth_service)):
     credentials = req.model_dump(exclude_none=True)
     try:
         provider_type = AuthProviderType(req.provider)
-        token = service.login(provider_type, credentials)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Unsupported provider '{req.provider}'") from exc
+    try:
+        pair = service.login(provider_type, credentials, *_client(request))
     except DomainError as exc:
         raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
-    return TokenResponse(access_token=token)
+    return _token_response(pair)
+
+
+@router.post("/refresh", response_model=TokenResponse)
+def refresh(req: RefreshRequest, request: Request, service: SessionService = Depends(get_session_service)):
+    try:
+        return _token_response(service.refresh(req.refresh_token, *_client(request)))
+    except DomainError as exc:
+        raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
+
+
+@router.post("/logout", status_code=204)
+def logout(req: RefreshRequest, service: SessionService = Depends(get_session_service)):
+    # Always 204: the response must not reveal whether a token was valid.
+    service.logout(req.refresh_token)
+    return Response(status_code=204)
 
 
 @router.get("/{user_id}/profile", response_model=ProfileResponse)

@@ -14,12 +14,14 @@ from app.infrastructure.security.password_hasher import BcryptPasswordHasher, Pa
 from app.infrastructure.security.token_service import JWTTokenService, TokenService
 from app.repository.interfaces import (
     PasswordResetRepository,
+    SessionRepository,
     SocialAccountRepository,
     UserProfileRepository,
     UserRepository,
 )
 from app.repository.mysql_repository import (
     MySQLPasswordResetRepository,
+    MySQLSessionRepository,
     MySQLSocialAccountRepository,
     MySQLUserProfileRepository,
     MySQLUserRepository,
@@ -27,6 +29,7 @@ from app.repository.mysql_repository import (
 from app.services.auth_providers import AuthProvider, EmailPasswordAuthProvider, SocialAuthProvider
 from app.services.auth_service import AuthService
 from app.services.password_reset_service import PasswordResetService
+from app.services.session_service import SessionService
 from app.services.user_service import UserService
 
 
@@ -48,6 +51,11 @@ def get_social_repository() -> SocialAccountRepository:
 @lru_cache
 def get_reset_repository() -> PasswordResetRepository:
     return MySQLPasswordResetRepository()
+
+
+@lru_cache
+def get_session_repository() -> SessionRepository:
+    return MySQLSessionRepository()
 
 
 @lru_cache
@@ -86,11 +94,19 @@ def get_user_service() -> UserService:
     )
 
 
+def get_session_service() -> SessionService:
+    return SessionService(get_user_repository(), get_session_repository(), get_token_service())
+
+
 def get_auth_service() -> AuthService:
-    return AuthService(get_auth_providers(), get_token_service(), get_event_publisher())
+    return AuthService(get_auth_providers(), get_session_service(), get_event_publisher())
 
 
 def get_password_reset_service() -> PasswordResetService:
     return PasswordResetService(
-        get_user_repository(), get_reset_repository(), get_password_hasher(), get_event_publisher()
+        get_user_repository(),
+        get_reset_repository(),
+        get_password_hasher(),
+        get_event_publisher(),
+        get_session_repository(),
     )

@@ -38,6 +38,13 @@ class InvalidOrExpiredTokenError(DomainError):
         super().__init__(f"The provided {token_purpose} is invalid or has expired")
 
 
+class InvalidRefreshTokenError(DomainError):
+    http_status = 401
+
+    def __init__(self):
+        super().__init__("The refresh token is invalid, expired, or has been revoked")
+
+
 class WeakPasswordError(DomainError):
     http_status = 422
 

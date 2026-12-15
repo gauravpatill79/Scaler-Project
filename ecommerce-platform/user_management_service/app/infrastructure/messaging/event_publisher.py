@@ -7,12 +7,15 @@ keeps User Management Service decoupled from every future subscriber.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
 from app.domain.enums import UserEventType
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -67,6 +70,16 @@ class KafkaEventPublisher(EventPublisher):
         undelivered = self._producer.flush(self._timeout)
         if undelivered or errors:
             raise RuntimeError(f"Event {topic} for {event.user_id} was not delivered: {errors or 'timeout'}")
+
+
+def publish_safely(publisher: EventPublisher, topic: str, event: UserEvent) -> None:
+    """Publishes after the database commit. The request has already
+    succeeded, so a broker failure is logged with the user id for replay
+    instead of turning a committed change into an error response."""
+    try:
+        publisher.publish(topic, event)
+    except Exception:
+        logger.exception("Failed to publish %s for user %s after commit", topic, event.user_id)
 
 
 class InMemoryEventPublisher(EventPublisher):

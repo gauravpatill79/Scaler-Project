@@ -92,7 +92,7 @@ class SocialAuthProvider(AuthProvider):
         if user is None:
             user = User(email=email)
             user.activate()  # social providers already verified the email
-            self._user_repo.save(user)
+            self._user_repo.add(user)
 
         self._social_repo.save(
             SocialAccount(user_id=user.id, provider=self.provider_type, provider_user_id=external_id)
