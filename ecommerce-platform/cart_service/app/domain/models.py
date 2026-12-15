@@ -48,9 +48,17 @@ class Cart:
     def _find_item(self, product_id: str) -> CartItem | None:
         return next((i for i in self.items if i.product_id == product_id), None)
 
+    def quantity_of(self, product_id: str) -> int:
+        item = self._find_item(product_id)
+        return item.quantity if item else 0
+
     def add_item(self, product_id: str, name: str, price: Decimal, quantity: int) -> None:
         if quantity < 1:
             raise InvalidQuantityError(quantity)
+        if self.status != CartStatus.ACTIVE:
+            # A checked-out cart is already empty; an abandoned one keeps its
+            # items. Either way, shopping again makes the cart active.
+            self.status = CartStatus.ACTIVE
 
         existing = self._find_item(product_id)
         if existing is not None:
@@ -85,9 +93,13 @@ class Cart:
         self.updated_at = _utcnow()
 
     def mark_checked_out(self) -> None:
+        """The items now belong to the order that was placed from them, so
+        they are removed here; otherwise they would be ordered again the
+        next time this user checks out."""
         if not self.items:
             raise EmptyCartError(self.user_id)
         self.status = CartStatus.CHECKED_OUT
+        self.items = []
         self.updated_at = _utcnow()
 
     def subtotal(self) -> Decimal:

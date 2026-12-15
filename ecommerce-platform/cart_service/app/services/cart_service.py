@@ -11,10 +11,10 @@ from __future__ import annotations
 import logging
 
 from app.domain.enums import CartEventType
-from app.domain.exceptions import CartNotFoundError, ProductUnavailableError
+from app.domain.exceptions import CartNotFoundError, ItemNotInCartError, ProductUnavailableError
 from app.domain.models import Cart
 from app.infrastructure.cache.redis_cache import CartCache
-from app.infrastructure.clients.product_catalog_client import ProductCatalogClient
+from app.infrastructure.clients.product_catalog_client import ProductCatalogClient, ProductSnapshot
 from app.infrastructure.messaging.event_publisher import CartEvent, EventPublisher
 from app.repository.interfaces import CartRepository
 
@@ -71,12 +71,22 @@ class CartService:
         cart = self._repo.find_by_user_id(user_id)
         return cart if cart is not None else Cart(user_id=user_id)
 
+    @staticmethod
+    def _ensure_stock_covers(snapshot: ProductSnapshot, requested: int) -> None:
+        # Early rejection only: stock can still change before the order is
+        # placed, and the reservation on order.created is the binding check.
+        if snapshot.stock_quantity is not None and requested > snapshot.stock_quantity:
+            raise ProductUnavailableError(
+                snapshot.product_id, f"only {snapshot.stock_quantity} in stock, requested {requested}"
+            )
+
     def add_item(self, user_id: str, product_id: str, quantity: int) -> Cart:
         snapshot = self._product_client.get_product(product_id)
         if not snapshot.is_purchasable:
             raise ProductUnavailableError(product_id, "out of stock or not active")
 
         cart = self._get_or_create_cart(user_id)
+        self._ensure_stock_covers(snapshot, cart.quantity_of(product_id) + quantity)
         cart.add_item(product_id, snapshot.name, snapshot.price, quantity)
         self._repo.save(cart)
         self._safe_cache_set(cart)
@@ -96,6 +106,9 @@ class CartService:
         if cart is None:
             raise CartNotFoundError(user_id)
 
+        if cart.quantity_of(product_id) == 0:
+            raise ItemNotInCartError(product_id)
+        self._ensure_stock_covers(self._product_client.get_product(product_id), quantity)
         cart.update_quantity(product_id, quantity)
         self._repo.save(cart)
         self._safe_cache_set(cart)
@@ -146,16 +159,13 @@ class CartService:
         if cart is None:
             raise CartNotFoundError(user_id)
 
+        checked_out = {"item_count": cart.item_count(), "subtotal": str(cart.subtotal())}
         cart.mark_checked_out()
         self._repo.save(cart)
         self._safe_cache_invalidate(user_id)
 
         self._safe_publish(
             CartEventType.CART_CHECKED_OUT.value,
-            CartEvent(
-                CartEventType.CART_CHECKED_OUT,
-                user_id,
-                {"item_count": cart.item_count(), "subtotal": str(cart.subtotal())},
-            ),
+            CartEvent(CartEventType.CART_CHECKED_OUT, user_id, checked_out),
         )
         return cart
