@@ -211,3 +211,20 @@ Also fixed: H1 (profile crash), H3 (order lost update: conditional transitions),
 - N4: connection pool.
 
 The smoke test passes 56/56 against the compose stack.
+
+## 10. Phase 3 status (authentication and authorization)
+
+| Item | Resolution |
+|---|---|
+| H4 / PRD 6.1 | **Gateway:** Kong 3.9.5 in DB-less mode (`gateway/kong/kong.yml`) routes every public endpoint, validates JWTs (credential keyed on `iss`), applies rate limits (600/min per IP globally, 60/min on the public auth routes) and CORS. It is the only service port published to the host; `docker-compose.debug.yml` publishes the services for debugging. **Services:** every service re-verifies the bearer token itself (`app/api/security.py`), so a request that bypasses the gateway on the internal network gets 401 (verified from inside the order container against Cart, Payment and Catalog). |
+| Roles | `users.role` (CUSTOMER, ADMIN) added by migration `0003`. Access tokens carry `iss` and `role`. Tokens issued earlier, without them, are treated as CUSTOMER by the services until they expire (30 minutes); the gateway rejects them. The first admin comes from `ADMIN_BOOTSTRAP_EMAIL/PASSWORD`, created only if absent and never by promoting an existing account. |
+| Authorization matrix | **Public:** register, login, refresh, logout, password reset, catalog reads, search. **Owner only:** profile, cart, notification history, placing an order. **Owner or admin:** order, tracking, order history, payment, receipt. **Admin:** catalog writes, order processing/ship/deliver, manual payment, refund, notification retry, user unlock. **Customer cancel:** own order, while the state machine allows it (409 otherwise). **Internal only** (not routed by the gateway; needs an internal SERVICE token signed with `INTERNAL_JWT_SECRET`): cart checkout and Order's read of a user's cart. |
+| 8 | Permanent suspension replaced by a time-based lockout (`LOGIN_MAX_FAILED_ATTEMPTS`=5, `LOGIN_LOCKOUT_MINUTES`=15). The counter is incremented atomically in SQL (integration test: concurrent guesses all counted). `POST /api/v1/users/{id}/unlock` (admin) clears a lockout or suspension. Migration `0003` restores accounts suspended by the old rule, the only code path that suspended. |
+| 16 | Every service refuses to start outside `ENVIRONMENT=development` if `JWT_SECRET` (and, for Cart and Order, `INTERNAL_JWT_SECRET`) is the default or shorter than 32 bytes; User Management also refuses the default bootstrap admin password. Verified with real containers. |
+| Order → Cart | Order mints a 60-second SERVICE token per call. A missing cart (404) is now an empty cart (409 "no items") rather than 503 "Cart Service unreachable". |
+
+**Deviation from decision 1:** open-source Kong cannot copy JWT claims into request headers; that needs Kong Enterprise or a custom plugin. The gateway therefore forwards only its consumer headers, and identity comes from each service's own verification of the token, which is the stricter half of the "both" decision.
+
+**Tests:** an authorization matrix per service (no token → 401, another user's token → 403, customer on admin route → 403, correct principal allowed); token and secret rules; lockout; bootstrap; internal-token client. Smoke scenario `authorization` runs the same checks through the gateway and confirms the service ports are closed.
+
+**Still open from this area:** 13 (an access token stays valid until it expires after logout or password reset; refresh tokens are revoked immediately); 14 (reset token in a Kafka event and the console log, development only); 9 (Google sign-in, Phase 4).
