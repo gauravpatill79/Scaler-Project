@@ -52,7 +52,8 @@ class UserService:
             raise UserAlreadyExistsError(email)
 
         user = self._factory.create(email, raw_password)
-        user.activate()  # simplified: email verification flow omitted from this LLD pass
+        # Accounts are active immediately; there is no email verification step.
+        user.activate()
         self._user_repo.save(user)
 
         profile = UserProfile(user_id=user.id, first_name=first_name, last_name=last_name)

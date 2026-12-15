@@ -105,8 +105,8 @@ class ProductService:
         return product
 
     def adjust_stock(self, product_id: str, delta: int) -> Product:
-        """Called by Order Management Service (via Kafka consumer, not shown
-        here) when an order is placed/cancelled, per the HLD's event flow."""
+        """Administrative restock or correction. Order-driven stock changes
+        go through stock reservation, not this method."""
         product = self.get_product(product_id)
         product.adjust_stock(delta)
         self._persist_and_reindex(product)
