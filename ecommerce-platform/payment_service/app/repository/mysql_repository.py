@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from mysql.connector import errorcode
+from mysql.connector.errors import IntegrityError
+
 from app.domain.enums import PaymentMethod, PaymentStatus
 from app.domain.models import Payment
 from app.infrastructure.db.database import Database
@@ -27,19 +30,7 @@ class MySQLPaymentRepository(PaymentRepository):
     def __init__(self, db: Database | None = None):
         self._db = db or Database.instance()
 
-    def save(self, payment: Payment, previous_status: PaymentStatus | None = None) -> None:
-        query = """
-            INSERT INTO payments (id, order_id, user_id, amount, currency, method, status,
-                                   gateway_reference, receipt_number, failure_reason,
-                                   created_at, updated_at)
-            VALUES (%(id)s, %(order_id)s, %(user_id)s, %(amount)s, %(currency)s, %(method)s, %(status)s,
-                    %(gateway_reference)s, %(receipt_number)s, %(failure_reason)s,
-                    %(created_at)s, %(updated_at)s)
-            ON DUPLICATE KEY UPDATE
-                status = VALUES(status), gateway_reference = VALUES(gateway_reference),
-                receipt_number = VALUES(receipt_number), failure_reason = VALUES(failure_reason),
-                updated_at = VALUES(updated_at)
-        """
+    def create_pending(self, payment: Payment) -> bool:
         params = {
             "id": payment.id,
             "order_id": payment.order_id,
@@ -48,27 +39,78 @@ class MySQLPaymentRepository(PaymentRepository):
             "currency": payment.currency,
             "method": payment.method.value,
             "status": payment.status.value,
-            "gateway_reference": payment.gateway_reference,
-            "receipt_number": payment.receipt_number,
-            "failure_reason": payment.failure_reason,
             "created_at": payment.created_at,
             "updated_at": payment.updated_at,
         }
+        try:
+            with self._db.connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    """INSERT INTO payments (id, order_id, user_id, amount, currency, method, status,
+                                             created_at, updated_at)
+                       VALUES (%(id)s, %(order_id)s, %(user_id)s, %(amount)s, %(currency)s, %(method)s,
+                               %(status)s, %(created_at)s, %(updated_at)s)""",
+                    params,
+                )
+                self._insert_audit(cursor, payment, None)
+                cursor.close()
+        except IntegrityError as exc:
+            if exc.errno == errorcode.ER_DUP_ENTRY:
+                return False
+            raise
+        return True
+
+    def compare_and_set_status(self, payment: Payment, expected: PaymentStatus) -> bool:
         with self._db.connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(query, params)
             cursor.execute(
-                """INSERT INTO payment_transactions (id, payment_id, from_status, to_status, detail, changed_at)
-                   VALUES (UUID(), %s, %s, %s, %s, %s)""",
+                """UPDATE payments
+                   SET status = %s, gateway_reference = %s, receipt_number = %s,
+                       failure_reason = %s, updated_at = %s
+                   WHERE id = %s AND status = %s""",
                 (
-                    payment.id,
-                    previous_status.value if previous_status else None,
                     payment.status.value,
-                    payment.gateway_reference or payment.failure_reason,
+                    payment.gateway_reference,
+                    payment.receipt_number,
+                    payment.failure_reason,
                     payment.updated_at,
+                    payment.id,
+                    expected.value,
                 ),
             )
+            won = cursor.rowcount == 1
+            if won:
+                self._insert_audit(cursor, payment, expected)
             cursor.close()
+        return won
+
+    @staticmethod
+    def _insert_audit(cursor, payment: Payment, previous_status: PaymentStatus | None) -> None:
+        cursor.execute(
+            """INSERT INTO payment_transactions (id, payment_id, from_status, to_status, detail, changed_at)
+               VALUES (UUID(), %s, %s, %s, %s, %s)""",
+            (
+                payment.id,
+                previous_status.value if previous_status else None,
+                payment.status.value,
+                payment.gateway_reference or payment.failure_reason,
+                payment.updated_at,
+            ),
+        )
+
+    def record_cancellation(self, order_id: str) -> None:
+        with self._db.connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("INSERT IGNORE INTO order_cancellations (order_id) VALUES (%s)", (order_id,))
+            cursor.close()
+
+    def is_cancelled(self, order_id: str) -> bool:
+        with self._db.connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT 1 FROM order_cancellations WHERE order_id = %s", (order_id,))
+            found = cursor.fetchone() is not None
+            cursor.close()
+        return found
 
     def find_by_id(self, payment_id: str) -> Payment | None:
         with self._db.connection() as conn:

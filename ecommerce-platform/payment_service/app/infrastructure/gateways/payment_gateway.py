@@ -32,6 +32,10 @@ class PaymentGatewayStrategy(ABC):
     @abstractmethod
     def charge(self, amount: Decimal, currency: str, payment_details: dict) -> GatewayResult: ...
 
+    def refund(self, gateway_reference: str, amount: Decimal, currency: str) -> GatewayResult:
+        """Simulated gateways accept every refund of a charge they issued."""
+        return GatewayResult(success=True, gateway_reference=f"RFND-{gateway_reference}")
+
 
 class CardGatewayStrategy(PaymentGatewayStrategy):
     def charge(self, amount: Decimal, currency: str, payment_details: dict) -> GatewayResult:

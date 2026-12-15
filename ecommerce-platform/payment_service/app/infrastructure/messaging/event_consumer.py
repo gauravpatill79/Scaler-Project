@@ -83,6 +83,6 @@ class KafkaOrderEventConsumer(OrderEventConsumer):
                     method=payload["payment_method"],
                 )
             elif topic == ORDER_CANCELLED_TOPIC:
-                self._payment_service.refund_payment(order_id)
+                self._payment_service.handle_order_cancelled(order_id)
         except Exception:
             logger.exception("Failed to process %s event for order %s", topic, order_id)

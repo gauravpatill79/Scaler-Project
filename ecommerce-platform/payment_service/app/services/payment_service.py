@@ -15,6 +15,7 @@ from decimal import Decimal
 from app.domain.enums import PaymentEventType, PaymentMethod, PaymentStatus
 from app.domain.exceptions import (
     InvalidPaymentAmountError,
+    OrderAlreadyCancelledError,
     PaymentNotFoundError,
     ReceiptNotAvailableError,
     UnsupportedPaymentMethodError,
@@ -42,11 +43,6 @@ class PaymentService:
     def process_payment(
         self, order_id: str, user_id: str, amount: Decimal, currency: str, method: str
     ) -> Payment:
-        existing = self._repo.find_by_order_id(order_id)
-        if existing is not None:
-            logger.info("Payment already processed for order %s, skipping re-charge", order_id)
-            return existing
-
         if amount <= 0:
             raise InvalidPaymentAmountError(amount)
         try:
@@ -54,34 +50,23 @@ class PaymentService:
         except ValueError as exc:
             raise UnsupportedPaymentMethodError(method) from exc
 
+        if self._repo.is_cancelled(order_id):
+            raise OrderAlreadyCancelledError(order_id)
+
         payment = Payment(order_id=order_id, user_id=user_id, amount=amount, currency=currency, method=method_enum)
-        self._repo.save(payment)  # durable PENDING record before the gateway is touched
+        # The unique order_id makes this insert the idempotency guard: a
+        # redelivered or concurrent order.created loses here and never
+        # reaches the gateway.
+        if not self._repo.create_pending(payment):
+            logger.info("Payment already exists for order %s, skipping re-charge", order_id)
+            return self.get_payment_for_order(order_id)
 
         gateway = self._gateways.get_strategy(method_enum)
-        previous_status = payment.status
         result = gateway.charge(amount, currency, {})
 
-        if result.success:
-            payment.mark_success(result.gateway_reference)
-            self._repo.save(payment, previous_status=previous_status)
-            self._safe_publish(
-                PaymentEventType.PAYMENT_COMPLETED.value,
-                PaymentEvent(
-                    PaymentEventType.PAYMENT_COMPLETED,
-                    payment.id,
-                    {
-                        "order_id": order_id,
-                        "amount": str(amount),
-                        "currency": currency,
-                        "method": method_enum.value,
-                        "gateway_reference": result.gateway_reference,
-                        "receipt_number": payment.receipt_number,
-                    },
-                ),
-            )
-        else:
+        if not result.success:
             payment.mark_failed(result.failure_reason or "Gateway declined the payment")
-            self._repo.save(payment, previous_status=previous_status)
+            self._repo.compare_and_set_status(payment, PaymentStatus.PENDING)
             self._safe_publish(
                 PaymentEventType.PAYMENT_FAILED.value,
                 PaymentEvent(
@@ -90,6 +75,50 @@ class PaymentService:
                     {"order_id": order_id, "reason": payment.failure_reason},
                 ),
             )
+            return payment
+
+        payment.mark_success(result.gateway_reference)
+        self._repo.compare_and_set_status(payment, PaymentStatus.PENDING)
+
+        # handle_order_cancelled records the cancellation before reading the
+        # payment. If it read PENDING it left the payment to this worker, and
+        # the cancellation is then visible here; if it read SUCCESS it
+        # refunds itself. The compare-and-set in _refund lets only one side
+        # refund.
+        if self._repo.is_cancelled(order_id):
+            logger.info("Order %s was cancelled while it was being charged; refunding", order_id)
+            self._refund(payment)
+            return self.get_payment(payment.id)
+
+        self._safe_publish(
+            PaymentEventType.PAYMENT_COMPLETED.value,
+            PaymentEvent(
+                PaymentEventType.PAYMENT_COMPLETED,
+                payment.id,
+                {
+                    "order_id": order_id,
+                    "amount": str(amount),
+                    "currency": currency,
+                    "method": method_enum.value,
+                    "gateway_reference": result.gateway_reference,
+                    "receipt_number": payment.receipt_number,
+                },
+            ),
+        )
+        return payment
+
+    def handle_order_cancelled(self, order_id: str) -> Payment | None:
+        self._repo.record_cancellation(order_id)
+        payment = self._repo.find_by_order_id(order_id)
+        if payment is None:
+            logger.info("Order %s cancelled before payment; a later charge will be refused", order_id)
+            return None
+        if payment.status == PaymentStatus.PENDING:
+            logger.info("Order %s cancelled while its payment is in flight; the charging worker refunds", order_id)
+            return payment
+        if payment.status == PaymentStatus.SUCCESS:
+            self._refund(payment)
+            return self.get_payment(payment.id)
         return payment
 
     def get_payment(self, payment_id: str) -> Payment:
@@ -122,16 +151,24 @@ class PaymentService:
         payment = self._repo.find_by_order_id(order_id)
         if payment is None:
             raise PaymentNotFoundError(order_id)
-
         if payment.status == PaymentStatus.REFUNDED:
             logger.info("Payment for order %s already refunded, skipping", order_id)
             return payment
+        self._refund(payment)
+        return self.get_payment(payment.id)
 
-        previous_status = payment.status
+    def _refund(self, payment: Payment) -> bool:
+        """SUCCESS -> REFUNDED as a compare-and-set, so concurrent callers
+        (the charging worker, the cancellation handler, an admin) refund at
+        most once. Returns whether this caller performed the refund."""
+        gateway_reference = payment.gateway_reference
         payment.mark_refunded()
-        self._repo.save(payment, previous_status=previous_status)
+        if not self._repo.compare_and_set_status(payment, PaymentStatus.SUCCESS):
+            logger.info("Payment %s was already refunded by another caller", payment.id)
+            return False
+        self._gateways.get_strategy(payment.method).refund(gateway_reference, payment.amount, payment.currency)
         self._safe_publish(
             PaymentEventType.PAYMENT_REFUNDED.value,
-            PaymentEvent(PaymentEventType.PAYMENT_REFUNDED, payment.id, {"order_id": order_id}),
+            PaymentEvent(PaymentEventType.PAYMENT_REFUNDED, payment.id, {"order_id": payment.order_id}),
         )
-        return payment
+        return True
