@@ -6,7 +6,10 @@ from fastapi.responses import JSONResponse
 
 from app.api.dependencies import get_search_indexer
 from app.api.routes import router as product_router
+from app.api.security import check_secrets
 from app.infrastructure.db.database import Database
+
+check_secrets()
 
 logger = logging.getLogger(__name__)
 

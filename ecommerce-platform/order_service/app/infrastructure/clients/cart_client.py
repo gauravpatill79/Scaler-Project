@@ -7,6 +7,11 @@ from __future__ import annotations
 import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+import jwt
+
+from app.api.security import DEV_INTERNAL_JWT_SECRET, INTERNAL_TOKEN_ISSUER
 
 from app.domain.exceptions import CartServiceUnreachableError
 
@@ -39,9 +44,34 @@ class HttpCartServiceClient(CartServiceClient):
         self._timeout = timeout_seconds
         self._http = httpx
 
+    @staticmethod
+    def _service_headers() -> dict[str, str]:
+        """Cart accepts checkout, and another user's cart read, only from an
+        internal service token. It is short-lived and signed with a secret
+        that is never given to clients, and these calls never pass through
+        the gateway."""
+        now = datetime.now(timezone.utc)
+        token = jwt.encode(
+            {
+                "iss": INTERNAL_TOKEN_ISSUER,
+                "sub": "order-service",
+                "role": "SERVICE",
+                "iat": now,
+                "exp": now + timedelta(seconds=60),
+            },
+            os.getenv("INTERNAL_JWT_SECRET", DEV_INTERNAL_JWT_SECRET),
+            algorithm="HS256",
+        )
+        return {"Authorization": f"Bearer {token}"}
+
     def get_cart(self, user_id: str) -> CartSnapshot:
         try:
-            response = self._http.get(f"{self._base_url}/api/v1/carts/{user_id}", timeout=self._timeout)
+            response = self._http.get(
+                f"{self._base_url}/api/v1/carts/{user_id}", headers=self._service_headers(), timeout=self._timeout
+            )
+            if response.status_code == 404:
+                # No cart document yet: the user has never added anything.
+                return CartSnapshot(user_id=user_id, items=[])
             response.raise_for_status()
         except self._http.HTTPError as exc:
             raise CartServiceUnreachableError(user_id) from exc
@@ -53,7 +83,9 @@ class HttpCartServiceClient(CartServiceClient):
     def checkout(self, user_id: str) -> None:
         try:
             response = self._http.post(
-                f"{self._base_url}/api/v1/carts/{user_id}/checkout", timeout=self._timeout
+                f"{self._base_url}/api/v1/carts/{user_id}/checkout",
+                headers=self._service_headers(),
+                timeout=self._timeout,
             )
             response.raise_for_status()
         except self._http.HTTPError as exc:

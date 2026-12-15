@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.dependencies import get_payment_service
 from app.api.schemas import PaymentResponse, ProcessPaymentRequest, ReceiptResponse
+from app.api.security import Principal, current_principal, ensure_owner, require_admin
 from app.domain.exceptions import DomainError
 from app.domain.models import Payment
 from app.services.payment_service import PaymentService
@@ -28,8 +29,9 @@ def _to_response(payment: Payment) -> PaymentResponse:
     )
 
 
-@router.post("", response_model=PaymentResponse, status_code=201)
+@router.post("", response_model=PaymentResponse, status_code=201, dependencies=[Depends(require_admin)])
 def process_payment(req: ProcessPaymentRequest, service: PaymentService = Depends(get_payment_service)):
+    """Manual charge for operations; checkout charges through order.created."""
     try:
         payment = service.process_payment(
             order_id=req.order_id,
@@ -43,31 +45,47 @@ def process_payment(req: ProcessPaymentRequest, service: PaymentService = Depend
     return _to_response(payment)
 
 
-@router.get("/{payment_id}", response_model=PaymentResponse)
-def get_payment(payment_id: str, service: PaymentService = Depends(get_payment_service)):
+def _owned(load, key: str, principal: Principal) -> Payment:
     try:
-        return _to_response(service.get_payment(payment_id))
+        payment = load(key)
     except DomainError as exc:
         raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
+    ensure_owner(principal, payment.user_id, allow_admin=True)
+    return payment
+
+
+@router.get("/{payment_id}", response_model=PaymentResponse)
+def get_payment(
+    payment_id: str,
+    principal: Principal = Depends(current_principal),
+    service: PaymentService = Depends(get_payment_service),
+):
+    return _to_response(_owned(service.get_payment, payment_id, principal))
 
 
 @router.get("/by-order/{order_id}", response_model=PaymentResponse)
-def get_payment_for_order(order_id: str, service: PaymentService = Depends(get_payment_service)):
-    try:
-        return _to_response(service.get_payment_for_order(order_id))
-    except DomainError as exc:
-        raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
+def get_payment_for_order(
+    order_id: str,
+    principal: Principal = Depends(current_principal),
+    service: PaymentService = Depends(get_payment_service),
+):
+    return _to_response(_owned(service.get_payment_for_order, order_id, principal))
 
 
 @router.get("/{payment_id}/receipt", response_model=ReceiptResponse)
-def get_receipt(payment_id: str, service: PaymentService = Depends(get_payment_service)):
+def get_receipt(
+    payment_id: str,
+    principal: Principal = Depends(current_principal),
+    service: PaymentService = Depends(get_payment_service),
+):
+    _owned(service.get_payment, payment_id, principal)
     try:
         return service.get_receipt(payment_id)
     except DomainError as exc:
         raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
 
 
-@router.post("/by-order/{order_id}/refund", response_model=PaymentResponse)
+@router.post("/by-order/{order_id}/refund", response_model=PaymentResponse, dependencies=[Depends(require_admin)])
 def refund_payment(order_id: str, service: PaymentService = Depends(get_payment_service)):
     try:
         return _to_response(service.refund_payment(order_id))

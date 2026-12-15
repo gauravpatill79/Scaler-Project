@@ -2,7 +2,10 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 from app.api.routes import router as notification_router
+from app.api.security import check_secrets
 from app.infrastructure.db.database import Database
+
+check_secrets()
 
 app = FastAPI(title="Notification Service", version="1.0.0")
 app.include_router(notification_router)
