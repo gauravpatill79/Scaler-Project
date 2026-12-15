@@ -219,6 +219,10 @@ services:
       <<: *service-env
       PORT: "8005"
       DB_NAME: payment_service_db
+      # Simulator test mode (development only): orders totalling these
+      # amounts are declined, so the payment-failure path is testable.
+      PAYMENT_SIMULATOR_DECLINE_AMOUNTS: ${PAYMENT_SIMULATOR_DECLINE_AMOUNTS:-666.00}
+      PAYMENT_SIMULATOR_LATENCY_MS: ${PAYMENT_SIMULATOR_LATENCY_MS:-0}
       CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
     ports: ["127.0.0.1:8005:8005"]
     depends_on: *infra-ready
