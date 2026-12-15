@@ -49,6 +49,7 @@ class Order:
     status: OrderStatus = OrderStatus.PENDING_PAYMENT
     currency: str = "INR"
     tracking_number: str | None = None
+    idempotency_key: str | None = None
     created_at: datetime = field(default_factory=_utcnow)
     updated_at: datetime = field(default_factory=_utcnow)
 

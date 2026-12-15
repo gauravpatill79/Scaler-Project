@@ -23,6 +23,20 @@ class InvalidOrderStateTransitionError(DomainError):
         super().__init__(f"Cannot move an order from '{current}' to '{target}'")
 
 
+class ConcurrentOrderUpdateError(DomainError):
+    http_status = 409
+
+    def __init__(self, order_id: str, expected: str, actual: str):
+        super().__init__(f"Order '{order_id}' changed concurrently: expected '{expected}', found '{actual}'")
+
+
+class DuplicateIdempotencyKeyError(DomainError):
+    http_status = 409
+
+    def __init__(self, user_id: str, key: str):
+        super().__init__(f"Idempotency key '{key}' was already used by user '{user_id}'")
+
+
 class UnsupportedPaymentMethodError(DomainError):
     http_status = 422
 

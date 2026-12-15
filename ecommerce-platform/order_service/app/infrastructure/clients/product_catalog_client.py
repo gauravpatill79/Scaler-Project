@@ -14,6 +14,7 @@ class ProductSnapshot:
     name: str
     price: Decimal
     is_purchasable: bool
+    stock_quantity: int | None = None
 
 
 class ProductCatalogClient(ABC):
@@ -44,7 +45,11 @@ class HttpProductCatalogClient(ProductCatalogClient):
         body = response.json()
         is_purchasable = body["status"] == "ACTIVE" and body["stock_quantity"] > 0
         return ProductSnapshot(
-            product_id=body["id"], name=body["name"], price=Decimal(str(body["price"])), is_purchasable=is_purchasable
+            product_id=body["id"],
+            name=body["name"],
+            price=Decimal(str(body["price"])),
+            is_purchasable=is_purchasable,
+            stock_quantity=body["stock_quantity"],
         )
 
 

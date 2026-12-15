@@ -1,27 +1,30 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
+from mysql.connector import errorcode
+from mysql.connector.errors import IntegrityError
+
 from app.domain.enums import OrderStatus
+from app.domain.exceptions import ConcurrentOrderUpdateError, DuplicateIdempotencyKeyError
 from app.domain.models import Order, OrderItem, ShippingAddress
 from app.infrastructure.db.database import Database
 from app.repository.interfaces import OrderRepository
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    """DATETIME columns hold UTC but are returned naive; tag them so they
+    compare correctly with the aware times the domain creates."""
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=timezone.utc)
 
 
 class MySQLOrderRepository(OrderRepository):
     def __init__(self, db: Database | None = None):
         self._db = db or Database.instance()
 
-    def save(self, order: Order, previous_status: OrderStatus | None = None) -> None:
-        query = """
-            INSERT INTO orders (id, user_id, status, total_amount, currency, payment_method, tracking_number,
-                                 address_line1, address_line2, address_city, address_state,
-                                 address_postal_code, address_country, created_at, updated_at)
-            VALUES (%(id)s, %(user_id)s, %(status)s, %(total_amount)s, %(currency)s, %(payment_method)s,
-                    %(tracking_number)s, %(line1)s, %(line2)s, %(city)s, %(state)s, %(postal_code)s,
-                    %(country)s, %(created_at)s, %(updated_at)s)
-            ON DUPLICATE KEY UPDATE
-                status = VALUES(status), tracking_number = VALUES(tracking_number),
-                updated_at = VALUES(updated_at)
-        """
+    def add(self, order: Order) -> None:
         params = {
             "id": order.id,
             "user_id": order.user_id,
@@ -30,6 +33,7 @@ class MySQLOrderRepository(OrderRepository):
             "currency": order.currency,
             "payment_method": order.payment_method,
             "tracking_number": order.tracking_number,
+            "idempotency_key": order.idempotency_key,
             "line1": order.address.line1,
             "line2": order.address.line2,
             "city": order.address.city,
@@ -39,31 +43,54 @@ class MySQLOrderRepository(OrderRepository):
             "created_at": order.created_at,
             "updated_at": order.updated_at,
         }
+        try:
+            with self._db.connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    """INSERT INTO orders (id, user_id, status, total_amount, currency, payment_method,
+                                           tracking_number, idempotency_key, address_line1, address_line2,
+                                           address_city, address_state, address_postal_code, address_country,
+                                           created_at, updated_at)
+                       VALUES (%(id)s, %(user_id)s, %(status)s, %(total_amount)s, %(currency)s, %(payment_method)s,
+                               %(tracking_number)s, %(idempotency_key)s, %(line1)s, %(line2)s, %(city)s,
+                               %(state)s, %(postal_code)s, %(country)s, %(created_at)s, %(updated_at)s)""",
+                    params,
+                )
+                cursor.executemany(
+                    """INSERT INTO order_items (id, order_id, product_id, name_snapshot, price_snapshot, quantity)
+                       VALUES (UUID(), %s, %s, %s, %s, %s)""",
+                    [(order.id, i.product_id, i.name_snapshot, i.price_snapshot, i.quantity) for i in order.items],
+                )
+                self._insert_history(cursor, order, None)
+                cursor.close()
+        except IntegrityError as exc:
+            if exc.errno == errorcode.ER_DUP_ENTRY and order.idempotency_key:
+                raise DuplicateIdempotencyKeyError(order.user_id, order.idempotency_key) from exc
+            raise
+
+    def transition(self, order: Order, previous_status: OrderStatus) -> None:
         with self._db.connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(query, params)
-
-            cursor.execute("SELECT 1 FROM order_items WHERE order_id = %s LIMIT 1", (order.id,))
-            if cursor.fetchone() is None:
-                for item in order.items:
-                    cursor.execute(
-                        """INSERT INTO order_items (id, order_id, product_id, name_snapshot,
-                                                      price_snapshot, quantity)
-                           VALUES (UUID(), %s, %s, %s, %s, %s)""",
-                        (order.id, item.product_id, item.name_snapshot, item.price_snapshot, item.quantity),
-                    )
-
             cursor.execute(
-                """INSERT INTO order_status_history (id, order_id, from_status, to_status, changed_at)
-                   VALUES (UUID(), %s, %s, %s, %s)""",
-                (
-                    order.id,
-                    previous_status.value if previous_status else None,
-                    order.status.value,
-                    order.updated_at,
-                ),
+                """UPDATE orders SET status = %s, tracking_number = %s, updated_at = %s
+                   WHERE id = %s AND status = %s""",
+                (order.status.value, order.tracking_number, order.updated_at, order.id, previous_status.value),
             )
+            if cursor.rowcount != 1:
+                cursor.execute("SELECT status FROM orders WHERE id = %s", (order.id,))
+                row = cursor.fetchone()
+                cursor.close()
+                raise ConcurrentOrderUpdateError(order.id, previous_status.value, row[0] if row else "missing")
+            self._insert_history(cursor, order, previous_status)
             cursor.close()
+
+    @staticmethod
+    def _insert_history(cursor, order: Order, previous_status: OrderStatus | None) -> None:
+        cursor.execute(
+            """INSERT INTO order_status_history (id, order_id, from_status, to_status, changed_at)
+               VALUES (UUID(), %s, %s, %s, %s)""",
+            (order.id, previous_status.value if previous_status else None, order.status.value, order.updated_at),
+        )
 
     def _hydrate(self, conn, row: dict) -> Order:
         cursor = conn.cursor(dictionary=True)
@@ -91,17 +118,24 @@ class MySQLOrderRepository(OrderRepository):
             status=OrderStatus(row["status"]),
             currency=row["currency"],
             tracking_number=row["tracking_number"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
+            idempotency_key=row["idempotency_key"],
+            created_at=_utc(row["created_at"]),
+            updated_at=_utc(row["updated_at"]),
         )
 
-    def find_by_id(self, order_id: str) -> Order | None:
+    def _find_one(self, query: str, params: tuple) -> Order | None:
         with self._db.connection() as conn:
             cursor = conn.cursor(dictionary=True)
-            cursor.execute("SELECT * FROM orders WHERE id = %s", (order_id,))
+            cursor.execute(query, params)
             row = cursor.fetchone()
             cursor.close()
             return self._hydrate(conn, row) if row else None
+
+    def find_by_id(self, order_id: str) -> Order | None:
+        return self._find_one("SELECT * FROM orders WHERE id = %s", (order_id,))
+
+    def find_by_idempotency_key(self, user_id: str, key: str) -> Order | None:
+        return self._find_one("SELECT * FROM orders WHERE user_id = %s AND idempotency_key = %s", (user_id, key))
 
     def find_by_user(self, user_id: str, limit: int = 50, offset: int = 0) -> list[Order]:
         with self._db.connection() as conn:

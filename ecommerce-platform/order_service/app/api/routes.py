@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
 from app.api.dependencies import get_order_service
 from app.api.schemas import (
@@ -41,10 +41,15 @@ def _to_response(order: Order) -> OrderResponse:
 
 
 @router.post("/users/{user_id}/orders", response_model=OrderResponse, status_code=201)
-def place_order(user_id: str, req: PlaceOrderRequest, service: OrderService = Depends(get_order_service)):
+def place_order(
+    user_id: str,
+    req: PlaceOrderRequest,
+    idempotency_key: str | None = Header(default=None, max_length=100),
+    service: OrderService = Depends(get_order_service),
+):
     address = ShippingAddress(**req.address.model_dump())
     try:
-        order = service.place_order(user_id, address, req.payment_method)
+        order = service.place_order(user_id, address, req.payment_method, idempotency_key=idempotency_key)
     except DomainError as exc:
         raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
     return _to_response(order)
