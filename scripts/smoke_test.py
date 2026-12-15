@@ -20,9 +20,11 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
 
@@ -270,23 +272,47 @@ class Smoke:
 
     def oversell_path(self, s: str) -> None:
         product_id, _ = self.step(s, "product with stock 1", lambda: self.create_product(Decimal("10.00"), 1))
+
         def customer_with_last_unit():
             user_id, _, _, tokens = self.new_customer()
             self.add_to_cart(user_id, tokens["access_token"], product_id, 1)
             return user_id, tokens["access_token"]
         buyers = [self.step(s, f"customer {i} adds the last unit", customer_with_last_unit) for i in (1, 2)]
-        orders = [self.step(s, f"customer {i} places order", lambda b=b: (self.place_order(*b)["id"], b[1]))
-                  for i, b in enumerate(buyers, start=1)]
 
-        def settled():
-            statuses = sorted(self.order(o, t)["status"] for o, t in orders)
-            return statuses == ["CANCELLED", "PAID"] and statuses
-        self.step(s, "one order PAID, the other CANCELLED", lambda: wait_for("both orders settled", settled))
-        loser = next((o, t) for o, t in orders if self.order(o, t)["status"] == "CANCELLED")
-        def loser_not_charged():
-            r = self.c.call("GET", "payments", f"/api/v1/payments/by-order/{loser[0]}", token=loser[1], expect=(200, 404))
-            return r.status_code == 404 or r.json()["status"] in ("REFUNDED", "FAILED")
-        self.step(s, "losing order not charged or refunded", lambda: wait_for("loser payment settled", loser_not_charged))
+        def checkout_together():
+            # Both checkouts run before either reservation is consumed, so
+            # both pass the early stock check and stock reservation decides.
+            barrier = threading.Barrier(len(buyers))
+
+            def place(buyer):
+                barrier.wait(timeout=10)
+                return self.c.call("POST", "orders", f"/api/v1/users/{buyer[0]}/orders", token=buyer[1],
+                                   expect=(201, 409), headers={"Idempotency-Key": uuid.uuid4().hex}, json={
+                                       "address": {"line1": "1 Test Street", "city": "Pune", "state": "MH",
+                                                   "postal_code": "411001", "country": "IN"},
+                                       "payment_method": "CARD"})
+            with ThreadPoolExecutor(len(buyers)) as pool:
+                responses = list(pool.map(place, buyers))
+            return [(r.json()["id"], b[1]) for r, b in zip(responses, buyers) if r.status_code == 201]
+        orders = self.step(s, "both customers check out at the same time", checkout_together)
+
+        if len(orders) == 1:
+            print("  note  the second checkout was rejected early (409); the reservation path was not exercised")
+            self.step(s, "the accepted order is PAID", lambda: self.wait_order_status(*orders[0], "PAID"))
+        else:
+            def settled():
+                statuses = sorted(self.order(o, t)["status"] for o, t in orders)
+                return statuses == ["CANCELLED", "PAID"] and statuses
+            self.step(s, "one order PAID, the other auto-CANCELLED by stock reservation",
+                      lambda: wait_for("both orders settled", settled))
+            loser = next((o, t) for o, t in orders if self.order(o, t)["status"] == "CANCELLED")
+
+            def loser_not_charged():
+                r = self.c.call("GET", "payments", f"/api/v1/payments/by-order/{loser[0]}", token=loser[1],
+                                expect=(200, 404))
+                return r.status_code == 404 or r.json()["status"] in ("REFUNDED", "FAILED")
+            self.step(s, "cancelled order not charged, or refunded",
+                      lambda: wait_for("loser payment settled", loser_not_charged))
         self.step(s, "stock is 0, never negative", lambda: check(
             (q := self.product(product_id)["stock_quantity"]) == 0, f"stock {q}"))
 

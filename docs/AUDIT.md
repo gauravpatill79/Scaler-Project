@@ -168,3 +168,46 @@ Service-to-service calls (Order→Cart, Order→Catalog) use a separate internal
 ## 8. Blocking questions
 
 See section 9 of the brief, plus three questions raised by this audit. They are asked in chat at the end of Phase 0.
+
+## 9. Phase 1–2 status (updated 2026-12-15)
+
+### Findings added after Phase 0
+
+| Id | Severity | Finding | Status |
+|---|---|---|---|
+| N1 | Critical | `MySQLUserRepository.save` was `INSERT … ON DUPLICATE KEY UPDATE`. MySQL applies the update clause on **any** unique key, so a registration that lost a race on `uq_users_email` would overwrite the existing account's `password_hash` (account takeover). | Fixed: `add` is a plain INSERT mapping duplicates to 409; `save` is an UPDATE by id. Integration test: 8 concurrent registrations, one winner, original password kept. |
+| N2 | High | Same upsert pattern on products: a create racing on `uq_product_sku` overwrote another product's name, price and stock. | Fixed: `add` is a plain INSERT (duplicate → 409, unknown category → 404). |
+| N3 | Medium | mysql-connector's `rowcount` counts *changed* rows, so a conditional UPDATE that writes the current value reports 0 and looks like "not found". Found by the catalog integration test: setting a price to its current value. | Fixed for the catalog pool with `ClientFlag.FOUND_ROWS`. The other services' conditional updates always change the row, so they are unaffected. |
+| N4 | Medium | Each service's MySQL pool has 10 connections, and `get_connection` **raises** when they are all in use instead of waiting. FastAPI runs sync endpoints on up to 40 threads, so bursts above 10 concurrent DB requests return 500. | Open. The integration tests use 8 workers for this reason. Planned for Phase 4 (configurable pool size plus a bounded wait). |
+
+### [VERIFY] items fixed in Phase 2 (each with a regression test)
+
+| # | Fix | Tests |
+|---|---|---|
+| 1 | Checkout empties the cart; adding afterwards reopens it as ACTIVE | `cart_service/tests/unit/test_checkout_lifecycle.py` |
+| 2 | Requested quantity checked against stock at add-to-cart, quantity update and checkout (reservation remains the binding check) | `cart_service/tests/unit/test_stock_validation.py`, `order_service/tests/unit/test_order_lifecycle.py` |
+| 3 | DATETIMEs read from MySQL tagged UTC (User Management, Order) | `user_management_service/tests/unit/test_mysql_row_mapping.py`, integration `test_password_reset_flow_revokes_sessions` |
+| 4 | User Management publishes are best-effort after commit | `test_publish_resilience.py` |
+| 5 | Stock, price, publish and discontinue are atomic single-statement updates; no whole-row save | `test_product_writes.py`, integration `test_price_updates_and_publishes_do_not_lose_reservations` |
+| 7 | `Idempotency-Key` header on place order, unique per user | `test_order_lifecycle.py`, integration `test_concurrent_submits_with_one_key_create_one_order` |
+| 22 | `products` index created with an explicit mapping | Reproduced and verified against ES 8.15 (0 hits vs 1); smoke step "search finds it with a typo and category filter" |
+
+### Section 5 changes now implemented
+
+- **A (sessions):** refresh-token rotation, reuse detection, logout, revocation on password reset. Unit tests plus an 8-thread concurrent-refresh test on MySQL.
+- **B (stock):** all-or-nothing reservation with sorted lock order, per-order holds with tombstones, release on cancel and on payment failure, `stock.reservation_failed` cancels the order. Integration tests: 20 buyers for 10 units; 200 opposite-order multi-item reservations with no deadlock.
+- **C (payment race):** cancellation recorded first, compare-and-set refunds. Integration test: 120 orders charged and cancelled concurrently on MySQL, none charged, no double refunds.
+
+Also fixed: H1 (profile crash), H3 (order lost update: conditional transitions), M1 (payment duplicate guard is now the insert itself), M3 (reset token single use under concurrency), M4 (duplicate races return 409), L1 (discontinue route), item 15 (`/ready`), item 17 (Kafka client), item 18 (Kafka image), item 19 (versioned migrations with a runner).
+
+### Still open
+
+- 6: unpaid-order expiry.
+- 8, 16: lockout and default secrets (Phase 3).
+- 9, 10 (PENDING reconciliation), 11, 12 (dead-letter topic), 13, 14.
+- H4: authorization (Phase 3).
+- M2: cart lost updates.
+- M6: order tracking history.
+- N4: connection pool.
+
+The smoke test passes 56/56 against the compose stack.
