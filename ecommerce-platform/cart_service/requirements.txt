@@ -1,7 +1,7 @@
 fastapi==0.115.0
 uvicorn[standard]==0.30.6
-pydantic==2.9.2
-pymongo==4.8.0
-redis==5.0.8
-httpx==0.27.2
-kafka-python==2.0.2
+pydantic==2.14.4
+confluent-kafka==2.16.2
+pymongo==4.20.3
+redis==8.2.1
+httpx==0.29.0
