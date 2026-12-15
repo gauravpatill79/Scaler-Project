@@ -8,6 +8,7 @@ x-service-env: &service-env
   DB_USER: root
   DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
   JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+  INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:-internal-dev-secret-change-me}
 
 x-http-healthcheck: &http-healthcheck
   test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:' + __import__('os').environ['PORT'] + '/ready', timeout=3).status == 200 else 1)"]
@@ -135,6 +136,38 @@ services:
       timeout: 3s
       retries: 20
 
+  # ---------------------------------------------------------------- gateway
+  # The only service port published to the host. docker-compose.debug.yml
+  # publishes the individual services for debugging.
+  gateway:
+    image: kong:3.9.5
+    entrypoint: ["/bin/sh", "/kong/entrypoint.sh"]
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /tmp/kong.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: "off"
+      KONG_STATUS_LISTEN: 0.0.0.0:8100
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+    volumes:
+      - ./gateway/kong/kong.yml:/kong/kong.template.yml:ro
+      - ./gateway/kong/entrypoint.sh:/kong/entrypoint.sh:ro
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    depends_on:
+      user-management-service: {condition: service_healthy}
+      product-catalog-service: {condition: service_healthy}
+      cart-service: {condition: service_healthy}
+      order-service: {condition: service_healthy}
+      payment-service: {condition: service_healthy}
+      notification-service: {condition: service_healthy}
+
   # ---------------------------------------------------------------- services
   user-management-service:
     build: ./ecommerce-platform/user_management_service
@@ -142,7 +175,10 @@ services:
       <<: *service-env
       PORT: "8001"
       DB_NAME: user_management_db
-    ports: ["127.0.0.1:8001:8001"]
+      # Development administrator; check_admin_bootstrap refuses this
+      # password when ENVIRONMENT is not development.
+      ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:-admin@example.com}
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-admin-dev-password-change-me}
     depends_on: *infra-ready
     healthcheck: *http-healthcheck
 
@@ -153,7 +189,6 @@ services:
       PORT: "8002"
       DB_NAME: product_catalog_db
       ELASTICSEARCH_URL: http://elasticsearch:9200
-    ports: ["127.0.0.1:8002:8002"]
     depends_on:
       <<: *infra-ready
       elasticsearch:
@@ -183,7 +218,6 @@ services:
       MONGO_DB_NAME: cart_service_db
       REDIS_HOST: redis
       PRODUCT_CATALOG_SERVICE_URL: http://product-catalog-service:8002
-    ports: ["127.0.0.1:8003:8003"]
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -202,7 +236,6 @@ services:
       CART_SERVICE_URL: http://cart-service:8003
       PRODUCT_CATALOG_SERVICE_URL: http://product-catalog-service:8002
       CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
-    ports: ["127.0.0.1:8004:8004"]
     depends_on: *infra-ready
     healthcheck: *http-healthcheck
 
@@ -224,7 +257,6 @@ services:
       PAYMENT_SIMULATOR_DECLINE_AMOUNTS: ${PAYMENT_SIMULATOR_DECLINE_AMOUNTS:-666.00}
       PAYMENT_SIMULATOR_LATENCY_MS: ${PAYMENT_SIMULATOR_LATENCY_MS:-0}
       CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
-    ports: ["127.0.0.1:8005:8005"]
     depends_on: *infra-ready
     healthcheck: *http-healthcheck
 
@@ -244,7 +276,6 @@ services:
       EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
       EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-no-reply@example.com}
       CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
-    ports: ["127.0.0.1:8006:8006"]
     depends_on: *infra-ready
     healthcheck: *http-healthcheck
 

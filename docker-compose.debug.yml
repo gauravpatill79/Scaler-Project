@@ -1,0 +1,16 @@
+# Publishes each service on localhost for debugging, bypassing the gateway:
+#   docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d
+# Services still verify tokens themselves, so the same credentials apply.
+services:
+  user-management-service:
+    ports: ["127.0.0.1:8001:8001"]
+  product-catalog-service:
+    ports: ["127.0.0.1:8002:8002"]
+  cart-service:
+    ports: ["127.0.0.1:8003:8003"]
+  order-service:
+    ports: ["127.0.0.1:8004:8004"]
+  payment-service:
+    ports: ["127.0.0.1:8005:8005"]
+  notification-service:
+    ports: ["127.0.0.1:8006:8006"]
