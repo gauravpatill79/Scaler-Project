@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -28,18 +29,38 @@ class EventPublisher(ABC):
 
 
 class KafkaEventPublisher(EventPublisher):
-    def __init__(self, bootstrap_servers: str = "localhost:9092"):
-        from kafka import KafkaProducer
+    """confluent-kafka producer. Construction does not contact the broker, so
+    an unreachable broker fails only `publish`, which callers run after their
+    database commit and treat as best-effort. `publish` waits for the broker
+    acknowledgement (bounded by `timeout_seconds`) and raises if the event was
+    not delivered, so callers can log the loss with the entity id."""
 
-        self._producer = KafkaProducer(
-            bootstrap_servers=bootstrap_servers,
-            value_serializer=lambda v: v.encode("utf-8"),
-            key_serializer=lambda k: k.encode("utf-8") if k else None,
+    def __init__(self, bootstrap_servers: str | None = None, timeout_seconds: float = 5.0):
+        from confluent_kafka import Producer
+
+        self._timeout = timeout_seconds
+        self._producer = Producer(
+            {
+                "bootstrap.servers": bootstrap_servers or os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"),
+                "enable.idempotence": True,
+                "acks": "all",
+                "message.timeout.ms": int(timeout_seconds * 1000),
+            }
         )
 
     def publish(self, topic: str, event: ProductEvent) -> None:
-        self._producer.send(topic, key=event.product_id, value=event.to_json())
-        self._producer.flush()
+        errors: list = []
+
+        def _on_delivery(err, _msg) -> None:
+            if err is not None:
+                errors.append(err)
+
+        # Keyed by the entity id so all events for one entity land on the same
+        # partition, preserving per-entity ordering for consumers.
+        self._producer.produce(topic, key=event.product_id, value=event.to_json(), on_delivery=_on_delivery)
+        undelivered = self._producer.flush(self._timeout)
+        if undelivered or errors:
+            raise RuntimeError(f"Event {topic} for {event.product_id} was not delivered: {errors or 'timeout'}")
 
 
 class InMemoryEventPublisher(EventPublisher):

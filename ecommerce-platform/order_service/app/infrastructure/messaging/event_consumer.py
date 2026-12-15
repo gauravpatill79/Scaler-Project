@@ -1,20 +1,15 @@
 """
-This is the system's first real Kafka consumer. Every service built so far
-only publishes events; Order Service is the first to react to another
-service's events, closing the HLD's checkout flow (Part 3): Payment Service
-consumes `order.created`, processes payment, and publishes `payment.completed`
-or `payment.failed` — this consumer reacts to those and drives the order's
-state machine forward.
-
-Payment Service does not exist yet. The topic names and payload shape below
-are the contract this consumer expects; Payment Service must publish to
-these topics with an `order_id` field in its payload when it is built.
+Closes the checkout flow: Payment Service consumes `order.created`, charges,
+and publishes `payment.completed` or `payment.failed`; this consumer reacts
+to those and drives the order's state machine. Payment events carry the
+order id inside `payload`, since their top-level entity id is the payment.
 """
 from __future__ import annotations
 
 import json
 import logging
 import os
+import pathlib
 from abc import ABC, abstractmethod
 
 logger = logging.getLogger(__name__)
@@ -35,21 +30,34 @@ class KafkaPaymentEventConsumer(PaymentEventConsumer):
         self._group_id = group_id
 
     def start(self) -> None:
-        from kafka import KafkaConsumer
+        from confluent_kafka import Consumer
 
-        consumer = KafkaConsumer(
-            PAYMENT_COMPLETED_TOPIC,
-            PAYMENT_FAILED_TOPIC,
-            bootstrap_servers=self._bootstrap_servers,
-            group_id=self._group_id,
-            value_deserializer=lambda v: json.loads(v.decode("utf-8")),
-            auto_offset_reset="earliest",
-            enable_auto_commit=True,
+        consumer = Consumer(
+            {
+                "bootstrap.servers": self._bootstrap_servers,
+                "group.id": self._group_id,
+                "auto.offset.reset": "earliest",
+                "enable.auto.commit": True,
+            }
         )
+        consumer.subscribe([PAYMENT_COMPLETED_TOPIC, PAYMENT_FAILED_TOPIC])
         logger.info("Payment event consumer started, listening on %s and %s", PAYMENT_COMPLETED_TOPIC, PAYMENT_FAILED_TOPIC)
-
-        for message in consumer:
-            self._handle_message(message.topic, message.value)
+        # The worker has no HTTP port; touching this file on every poll lets
+        # the container healthcheck detect a stalled or dead consume loop.
+        heartbeat = os.getenv("CONSUMER_HEARTBEAT_FILE")
+        try:
+            while True:
+                if heartbeat:
+                    pathlib.Path(heartbeat).touch()
+                message = consumer.poll(1.0)
+                if message is None:
+                    continue
+                if message.error():
+                    logger.error("Kafka consumer error: %s", message.error())
+                    continue
+                self._handle_message(message.topic(), json.loads(message.value().decode("utf-8")))
+        finally:
+            consumer.close()
 
     def _handle_message(self, topic: str, event: dict) -> None:
         order_id = event.get("payload", {}).get("order_id")

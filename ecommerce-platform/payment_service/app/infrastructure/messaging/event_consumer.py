@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import pathlib
 from abc import ABC, abstractmethod
 from decimal import Decimal
 
@@ -36,21 +37,34 @@ class KafkaOrderEventConsumer(OrderEventConsumer):
         self._group_id = group_id
 
     def start(self) -> None:
-        from kafka import KafkaConsumer
+        from confluent_kafka import Consumer
 
-        consumer = KafkaConsumer(
-            ORDER_CREATED_TOPIC,
-            ORDER_CANCELLED_TOPIC,
-            bootstrap_servers=self._bootstrap_servers,
-            group_id=self._group_id,
-            value_deserializer=lambda v: json.loads(v.decode("utf-8")),
-            auto_offset_reset="earliest",
-            enable_auto_commit=True,
+        consumer = Consumer(
+            {
+                "bootstrap.servers": self._bootstrap_servers,
+                "group.id": self._group_id,
+                "auto.offset.reset": "earliest",
+                "enable.auto.commit": True,
+            }
         )
+        consumer.subscribe([ORDER_CREATED_TOPIC, ORDER_CANCELLED_TOPIC])
         logger.info("Order event consumer started, listening on %s and %s", ORDER_CREATED_TOPIC, ORDER_CANCELLED_TOPIC)
-
-        for message in consumer:
-            self._handle_message(message.topic, message.value)
+        # The worker has no HTTP port; touching this file on every poll lets
+        # the container healthcheck detect a stalled or dead consume loop.
+        heartbeat = os.getenv("CONSUMER_HEARTBEAT_FILE")
+        try:
+            while True:
+                if heartbeat:
+                    pathlib.Path(heartbeat).touch()
+                message = consumer.poll(1.0)
+                if message is None:
+                    continue
+                if message.error():
+                    logger.error("Kafka consumer error: %s", message.error())
+                    continue
+                self._handle_message(message.topic(), json.loads(message.value().decode("utf-8")))
+        finally:
+            consumer.close()
 
     def _handle_message(self, topic: str, event: dict) -> None:
         order_id = event.get("order_id")
