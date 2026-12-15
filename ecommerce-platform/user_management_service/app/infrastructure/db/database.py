@@ -45,3 +45,10 @@ class Database:
             raise
         finally:
             conn.close()  # returns the connection to the pool
+
+    def ping(self) -> None:
+        with self.connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT 1")
+            cursor.fetchall()
+            cursor.close()

@@ -40,3 +40,10 @@ class Database:
             raise
         finally:
             conn.close()
+
+    def ping(self) -> None:
+        with self.connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT 1")
+            cursor.fetchall()
+            cursor.close()

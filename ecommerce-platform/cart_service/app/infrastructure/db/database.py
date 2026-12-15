@@ -15,7 +15,7 @@ class Database:
     def __init__(self):
         uri = os.getenv("MONGO_URI", "mongodb://localhost:27017")
         db_name = os.getenv("MONGO_DB_NAME", "cart_service_db")
-        self._client: MongoClient = MongoClient(uri)
+        self._client: MongoClient = MongoClient(uri, serverSelectionTimeoutMS=5000)
         self._db = self._client[db_name]
 
     @classmethod
@@ -27,3 +27,6 @@ class Database:
     @property
     def carts(self) -> Collection:
         return self._db["carts"]
+
+    def ping(self) -> None:
+        self._client.admin.command("ping")
