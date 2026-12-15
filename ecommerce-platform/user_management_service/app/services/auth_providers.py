@@ -6,6 +6,7 @@ Principle).
 """
 from __future__ import annotations
 
+import os
 from abc import ABC, abstractmethod
 
 from app.domain.enums import AuthProviderType
@@ -28,9 +29,17 @@ class AuthProvider(ABC):
 class EmailPasswordAuthProvider(AuthProvider):
     provider_type = AuthProviderType.EMAIL_PASSWORD
 
-    def __init__(self, user_repo: UserRepository, hasher: PasswordHasher):
+    def __init__(
+        self,
+        user_repo: UserRepository,
+        hasher: PasswordHasher,
+        max_failed_attempts: int | None = None,
+        lock_minutes: int | None = None,
+    ):
         self._user_repo = user_repo
         self._hasher = hasher
+        self._max_attempts = max_failed_attempts or int(os.getenv("LOGIN_MAX_FAILED_ATTEMPTS", "5"))
+        self._lock_minutes = lock_minutes or int(os.getenv("LOGIN_LOCKOUT_MINUTES", "15"))
 
     def supports(self, provider_type: AuthProviderType) -> bool:
         return provider_type == self.provider_type
@@ -42,14 +51,15 @@ class EmailPasswordAuthProvider(AuthProvider):
         user = self._user_repo.find_by_email(email)
         if user is None or user.password_hash is None:
             raise InvalidCredentialsError()
+        # Checked before the password so a locked account gives no signal
+        # about whether a guess was right.
+        user.ensure_not_locked()
 
         if not self._hasher.verify(raw_password, user.password_hash):
-            user.record_failed_login()
-            self._user_repo.save(user)
+            self._user_repo.record_failed_login(user.id, self._max_attempts, self._lock_minutes)
             raise InvalidCredentialsError()
 
-        user.record_successful_login()
-        self._user_repo.save(user)
+        self._user_repo.record_successful_login(user.id)
         return user
 
 
@@ -83,8 +93,7 @@ class SocialAuthProvider(AuthProvider):
             user = self._user_repo.find_by_id(link.user_id)
             if user is None:
                 raise InvalidCredentialsError()
-            user.record_successful_login()
-            self._user_repo.save(user)
+            self._user_repo.record_successful_login(user.id)
             return user
 
         # First-time social login: find existing account by email, or create one.
@@ -97,6 +106,5 @@ class SocialAuthProvider(AuthProvider):
         self._social_repo.save(
             SocialAccount(user_id=user.id, provider=self.provider_type, provider_user_id=external_id)
         )
-        user.record_successful_login()
-        self._user_repo.save(user)
+        self._user_repo.record_successful_login(user.id)
         return user

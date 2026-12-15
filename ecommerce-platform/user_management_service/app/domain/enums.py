@@ -9,6 +9,12 @@ class UserStatus(str, Enum):
     DEACTIVATED = "DEACTIVATED"
 
 
+class UserRole(str, Enum):
+    """Authorization roles carried in the access token."""
+    CUSTOMER = "CUSTOMER"
+    ADMIN = "ADMIN"
+
+
 class AuthProviderType(str, Enum):
     """Supported authentication providers (maps to Strategy pattern)."""
     EMAIL_PASSWORD = "EMAIL_PASSWORD"

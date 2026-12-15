@@ -19,6 +19,7 @@ from app.api.schemas import (
     UpdateProfileRequest,
     UserResponse,
 )
+from app.api.security import Principal, current_principal, ensure_owner, require_admin
 from app.domain.enums import AuthProviderType
 from app.domain.exceptions import DomainError
 from app.services.auth_service import AuthService
@@ -76,7 +77,12 @@ def logout(req: RefreshRequest, service: SessionService = Depends(get_session_se
 
 
 @router.get("/{user_id}/profile", response_model=ProfileResponse)
-def get_profile(user_id: str, service: UserService = Depends(get_user_service)):
+def get_profile(
+    user_id: str,
+    principal: Principal = Depends(current_principal),
+    service: UserService = Depends(get_user_service),
+):
+    ensure_owner(principal, user_id)
     try:
         profile = service.get_profile(user_id)
     except DomainError as exc:
@@ -91,7 +97,13 @@ def get_profile(user_id: str, service: UserService = Depends(get_user_service)):
 
 
 @router.patch("/{user_id}/profile", response_model=ProfileResponse)
-def update_profile(user_id: str, req: UpdateProfileRequest, service: UserService = Depends(get_user_service)):
+def update_profile(
+    user_id: str,
+    req: UpdateProfileRequest,
+    principal: Principal = Depends(current_principal),
+    service: UserService = Depends(get_user_service),
+):
+    ensure_owner(principal, user_id)
     try:
         profile = service.update_profile(user_id, **req.model_dump(exclude_none=True))
     except DomainError as exc:
@@ -103,6 +115,16 @@ def update_profile(user_id: str, req: UpdateProfileRequest, service: UserService
         city=profile.city,
         country=profile.country,
     )
+
+
+@router.post("/{user_id}/unlock", status_code=204, dependencies=[Depends(require_admin)])
+def unlock_user(user_id: str, service: UserService = Depends(get_user_service)):
+    """Clears a sign-in lockout and lifts a suspension."""
+    try:
+        service.unlock(user_id)
+    except DomainError as exc:
+        raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
+    return Response(status_code=204)
 
 
 @router.post("/password-reset/request", status_code=202)

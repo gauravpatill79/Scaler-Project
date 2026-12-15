@@ -31,6 +31,15 @@ class AccountNotActiveError(DomainError):
         super().__init__(f"Account is not active (current status: {status})")
 
 
+class AccountLockedError(DomainError):
+    http_status = 423
+
+    def __init__(self, locked_until):
+        super().__init__(
+            f"Too many failed sign-in attempts; try again after {locked_until.isoformat(timespec='seconds')}"
+        )
+
+
 class InvalidOrExpiredTokenError(DomainError):
     http_status = 400
 

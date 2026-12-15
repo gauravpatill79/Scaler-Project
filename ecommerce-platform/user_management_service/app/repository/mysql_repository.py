@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from mysql.connector import errorcode
 from mysql.connector.errors import IntegrityError
 
-from app.domain.enums import AuthProviderType, UserStatus
+from app.domain.enums import AuthProviderType, UserRole, UserStatus
 from app.domain.exceptions import UserAlreadyExistsError
 from app.domain.models import PasswordResetToken, SocialAccount, User, UserProfile, UserSession
 from app.infrastructure.db.database import Database
@@ -38,7 +38,9 @@ def _row_to_user(row: dict) -> User:
         email=row["email"],
         password_hash=row["password_hash"],
         status=UserStatus(row["status"]),
+        role=UserRole(row["role"]),
         failed_login_attempts=row["failed_login_attempts"],
+        locked_until=_utc(row["locked_until"]),
         last_login_at=_utc(row["last_login_at"]),
         created_at=_utc(row["created_at"]),
         updated_at=_utc(row["updated_at"]),
@@ -84,6 +86,7 @@ class MySQLUserRepository(UserRepository):
             "email": user.email,
             "password_hash": user.password_hash,
             "status": user.status.value,
+            "role": user.role.value,
             "failed_login_attempts": user.failed_login_attempts,
             "last_login_at": user.last_login_at,
             "created_at": user.created_at,
@@ -94,9 +97,9 @@ class MySQLUserRepository(UserRepository):
         # A plain INSERT: an upsert here would, on a duplicate email, update
         # the existing account's password hash instead of failing.
         query = """
-            INSERT INTO users (id, email, password_hash, status, failed_login_attempts,
+            INSERT INTO users (id, email, password_hash, status, role, failed_login_attempts,
                                 last_login_at, created_at, updated_at)
-            VALUES (%(id)s, %(email)s, %(password_hash)s, %(status)s, %(failed_login_attempts)s,
+            VALUES (%(id)s, %(email)s, %(password_hash)s, %(status)s, %(role)s, %(failed_login_attempts)s,
                     %(last_login_at)s, %(created_at)s, %(updated_at)s)
         """
         try:
@@ -112,9 +115,7 @@ class MySQLUserRepository(UserRepository):
     def save(self, user: User) -> None:
         query = """
             UPDATE users
-            SET password_hash = %(password_hash)s, status = %(status)s,
-                failed_login_attempts = %(failed_login_attempts)s,
-                last_login_at = %(last_login_at)s, updated_at = %(updated_at)s
+            SET password_hash = %(password_hash)s, status = %(status)s, updated_at = %(updated_at)s
             WHERE id = %(id)s
         """
         with self._db.connection() as conn:
@@ -145,6 +146,43 @@ class MySQLUserRepository(UserRepository):
             found = cursor.fetchone() is not None
             cursor.close()
         return found
+
+    def _execute(self, query: str, params: tuple) -> None:
+        with self._db.connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            cursor.close()
+
+    def record_failed_login(self, user_id: str, max_attempts: int, lock_minutes: int) -> None:
+        # SET assignments are evaluated left to right, so locked_until is
+        # decided from the counter before it is reset.
+        self._execute(
+            """UPDATE users
+               SET locked_until = IF(failed_login_attempts + 1 >= %s,
+                                     UTC_TIMESTAMP() + INTERVAL %s MINUTE, locked_until),
+                   failed_login_attempts = IF(failed_login_attempts + 1 >= %s, 0, failed_login_attempts + 1),
+                   updated_at = UTC_TIMESTAMP()
+               WHERE id = %s""",
+            (max_attempts, lock_minutes, max_attempts, user_id),
+        )
+
+    def record_successful_login(self, user_id: str) -> None:
+        self._execute(
+            """UPDATE users
+               SET failed_login_attempts = 0, locked_until = NULL,
+                   last_login_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+               WHERE id = %s""",
+            (user_id,),
+        )
+
+    def unlock(self, user_id: str) -> None:
+        self._execute(
+            """UPDATE users
+               SET failed_login_attempts = 0, locked_until = NULL,
+                   status = IF(status = 'SUSPENDED', 'ACTIVE', status), updated_at = UTC_TIMESTAMP()
+               WHERE id = %s""",
+            (user_id,),
+        )
 
 
 class MySQLUserProfileRepository(UserProfileRepository):

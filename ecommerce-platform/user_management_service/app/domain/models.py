@@ -13,8 +13,8 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from app.domain.enums import AuthProviderType, UserStatus
-from app.domain.exceptions import AccountNotActiveError
+from app.domain.enums import AuthProviderType, UserRole, UserStatus
+from app.domain.exceptions import AccountLockedError, AccountNotActiveError
 
 
 def _new_id() -> str:
@@ -98,7 +98,9 @@ class User:
     id: str = field(default_factory=_new_id)
     password_hash: str | None = None
     status: UserStatus = UserStatus.PENDING_VERIFICATION
+    role: UserRole = UserRole.CUSTOMER
     failed_login_attempts: int = 0
+    locked_until: datetime | None = None
     last_login_at: datetime | None = None
     created_at: datetime = field(default_factory=_utcnow)
     updated_at: datetime = field(default_factory=_utcnow)
@@ -121,16 +123,12 @@ class User:
         if self.status != UserStatus.ACTIVE:
             raise AccountNotActiveError(self.status.value)
 
-    def record_successful_login(self) -> None:
-        self.failed_login_attempts = 0
-        self.last_login_at = _utcnow()
-        self.updated_at = _utcnow()
-
-    def record_failed_login(self) -> None:
-        self.failed_login_attempts += 1
-        self.updated_at = _utcnow()
-        if self.failed_login_attempts >= 5:
-            self.suspend()
+    def ensure_not_locked(self) -> None:
+        """Failed sign-ins lock the account for a while instead of
+        suspending it, so a password-guessing attack cannot permanently
+        disable someone else's account."""
+        if self.locked_until is not None and _utcnow() < self.locked_until:
+            raise AccountLockedError(self.locked_until)
 
     def set_password_hash(self, new_hash: str) -> None:
         self.password_hash = new_hash

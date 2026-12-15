@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import copy
 import threading
+from datetime import datetime, timedelta, timezone
 
+from app.domain.enums import UserStatus
 from app.domain.exceptions import UserAlreadyExistsError
 from app.domain.models import PasswordResetToken, SocialAccount, User, UserProfile, UserSession
 from app.infrastructure.messaging.event_publisher import EventPublisher, UserEvent
@@ -43,6 +45,30 @@ class InMemoryUserRepository(UserRepository):
 
     def exists_by_email(self, email: str) -> bool:
         return self.find_by_email(email) is not None
+
+    def record_failed_login(self, user_id: str, max_attempts: int, lock_minutes: int) -> None:
+        with self._lock:
+            user = self._users[user_id]
+            if user.failed_login_attempts + 1 >= max_attempts:
+                user.locked_until = datetime.now(timezone.utc) + timedelta(minutes=lock_minutes)
+                user.failed_login_attempts = 0
+            else:
+                user.failed_login_attempts += 1
+
+    def record_successful_login(self, user_id: str) -> None:
+        with self._lock:
+            user = self._users[user_id]
+            user.failed_login_attempts = 0
+            user.locked_until = None
+            user.last_login_at = datetime.now(timezone.utc)
+
+    def unlock(self, user_id: str) -> None:
+        with self._lock:
+            user = self._users[user_id]
+            user.failed_login_attempts = 0
+            user.locked_until = None
+            if user.status == UserStatus.SUSPENDED:
+                user.status = UserStatus.ACTIVE
 
 
 class InMemoryProfileRepository(UserProfileRepository):

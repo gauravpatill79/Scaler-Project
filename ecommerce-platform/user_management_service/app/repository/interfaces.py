@@ -28,6 +28,19 @@ class UserRepository(ABC):
     def find_by_email(self, email: str) -> User | None: ...
 
     @abstractmethod
+    def record_failed_login(self, user_id: str, max_attempts: int, lock_minutes: int) -> None:
+        """Atomically counts a failed sign-in; the attempt that reaches
+        `max_attempts` sets locked_until and resets the counter. Concurrent
+        guesses are all counted, which a read-modify-write would not do."""
+
+    @abstractmethod
+    def record_successful_login(self, user_id: str) -> None: ...
+
+    @abstractmethod
+    def unlock(self, user_id: str) -> None:
+        """Clears a lockout and lifts a suspension."""
+
+    @abstractmethod
     def exists_by_email(self, email: str) -> bool: ...
 
 

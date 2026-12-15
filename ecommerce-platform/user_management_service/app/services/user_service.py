@@ -72,6 +72,11 @@ class UserService:
         )
         return user
 
+    def unlock(self, user_id: str) -> None:
+        if self._user_repo.find_by_id(user_id) is None:
+            raise UserNotFoundError(user_id)
+        self._user_repo.unlock(user_id)
+
     def get_profile(self, user_id: str) -> UserProfile:
         profile = self._profile_repo.find_by_user_id(user_id)
         if profile is None:

@@ -137,3 +137,32 @@ def test_concurrent_reset_confirms_have_one_winner(svc):
     with ThreadPoolExecutor(WORKERS) as pool:
         winners = [r for r in pool.map(confirm, range(WORKERS)) if r is not None]
     assert len(winners) == 1
+
+
+def test_concurrent_failed_logins_are_all_counted_and_lock(svc):
+    from app.domain.exceptions import AccountLockedError, InvalidCredentialsError
+
+    email = _email("lock")
+    user = svc.user.register(email, "password-1")
+    barrier = threading.Barrier(4)
+
+    def guess(_):
+        barrier.wait(timeout=10)
+        try:
+            _login(svc, email, "wrong-guess")
+        except (InvalidCredentialsError, AccountLockedError):
+            pass
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(guess, range(4)))
+    assert svc.users.find_by_id(user.id).failed_login_attempts == 4
+
+    with pytest.raises(InvalidCredentialsError):
+        _login(svc, email, "wrong-guess")
+    locked = svc.users.find_by_id(user.id)
+    assert locked.locked_until is not None and locked.status.value == "ACTIVE"
+    with pytest.raises(AccountLockedError):
+        _login(svc, email, "password-1")
+
+    svc.users.unlock(user.id)
+    assert _login(svc, email, "password-1").access_token
