@@ -30,6 +30,19 @@ class OrderContact:
 
 
 @dataclass
+class ParkedEvent:
+    """An event whose recipient could not be resolved yet. `waiting_for` is
+    the contact it needs ("user:<id>" or "order:<id>")."""
+
+    topic: str
+    event: dict
+    waiting_for: str
+    dedup_key: str
+    id: str = field(default_factory=_new_id)
+    parked_at: datetime = field(default_factory=_utcnow)
+
+
+@dataclass
 class Notification:
     user_id: str
     recipient: str

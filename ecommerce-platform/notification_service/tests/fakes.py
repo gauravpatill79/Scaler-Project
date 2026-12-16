@@ -3,8 +3,8 @@ from __future__ import annotations
 import copy
 
 from app.domain.enums import NotificationStatus
-from app.domain.models import Notification, OrderContact, UserContact
-from app.repository.interfaces import ContactRepository, NotificationRepository
+from app.domain.models import Notification, OrderContact, ParkedEvent, UserContact
+from app.repository.interfaces import ContactRepository, NotificationRepository, ParkedEventRepository
 
 
 class InMemoryNotificationRepository(NotificationRepository):
@@ -46,3 +46,29 @@ class InMemoryContactRepository(ContactRepository):
 
     def find_order_contact(self, order_id: str) -> OrderContact | None:
         return self.orders.get(order_id)
+
+
+class InMemoryParkedEventRepository(ParkedEventRepository):
+    def __init__(self):
+        self.rows: dict[str, ParkedEvent] = {}
+
+    def park(self, parked: ParkedEvent) -> bool:
+        if any(p.dedup_key == parked.dedup_key for p in self.rows.values()):
+            return False
+        self.rows[parked.id] = copy.deepcopy(parked)
+        return True
+
+    def find_waiting_for(self, waiting_for: str, limit: int = 100) -> list[ParkedEvent]:
+        return [p for p in self.rows.values() if p.waiting_for == waiting_for][:limit]
+
+    def find_oldest(self, limit: int = 100) -> list[ParkedEvent]:
+        return sorted(self.rows.values(), key=lambda p: p.parked_at)[:limit]
+
+    def claim(self, parked_id: str) -> bool:
+        return self.rows.pop(parked_id, None) is not None
+
+    def purge_parked_before(self, cutoff) -> int:
+        old = [k for k, p in self.rows.items() if p.parked_at < cutoff]
+        for k in old:
+            del self.rows[k]
+        return len(old)
