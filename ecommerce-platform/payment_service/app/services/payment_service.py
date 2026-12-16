@@ -10,6 +10,8 @@ status change is best-effort and logged, matching every other service.
 from __future__ import annotations
 
 import logging
+import os
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.domain.enums import PaymentEventType, PaymentMethod, PaymentStatus
@@ -29,10 +31,21 @@ logger = logging.getLogger(__name__)
 
 
 class PaymentService:
-    def __init__(self, repo: PaymentRepository, gateway_factory: PaymentGatewayFactory, publisher: EventPublisher):
+    def __init__(
+        self,
+        repo: PaymentRepository,
+        gateway_factory: PaymentGatewayFactory,
+        publisher: EventPublisher,
+        reconcile_after_minutes: int | None = None,
+    ):
         self._repo = repo
         self._gateways = gateway_factory
         self._publisher = publisher
+        self._reconcile_after = timedelta(
+            minutes=reconcile_after_minutes
+            if reconcile_after_minutes is not None
+            else int(os.getenv("PAYMENT_RECONCILE_AFTER_MINUTES", "10"))
+        )
 
     def _safe_publish(self, topic: str, event: PaymentEvent) -> None:
         try:
@@ -65,20 +78,17 @@ class PaymentService:
         result = gateway.charge(amount, currency, {})
 
         if not result.success:
-            payment.mark_failed(result.failure_reason or "Gateway declined the payment")
-            self._repo.compare_and_set_status(payment, PaymentStatus.PENDING)
-            self._safe_publish(
-                PaymentEventType.PAYMENT_FAILED.value,
-                PaymentEvent(
-                    PaymentEventType.PAYMENT_FAILED,
-                    payment.id,
-                    {"order_id": order_id, "reason": payment.failure_reason},
-                ),
-            )
-            return payment
+            self._fail(payment, result.failure_reason or "Gateway declined the payment")
+            return self.get_payment(payment.id)
 
         payment.mark_success(result.gateway_reference)
-        self._repo.compare_and_set_status(payment, PaymentStatus.PENDING)
+        if not self._repo.compare_and_set_status(payment, PaymentStatus.PENDING):
+            # Reconciliation already settled this payment as FAILED while the
+            # gateway was slow; the money it just took must go back.
+            logger.warning("Payment %s was settled while charging; voiding charge %s", payment.id,
+                           result.gateway_reference)
+            gateway.refund(result.gateway_reference, amount, currency)
+            return self.get_payment(payment.id)
 
         # handle_order_cancelled records the cancellation before reading the
         # payment. If it read PENDING it left the payment to this worker, and
@@ -90,21 +100,7 @@ class PaymentService:
             self._refund(payment)
             return self.get_payment(payment.id)
 
-        self._safe_publish(
-            PaymentEventType.PAYMENT_COMPLETED.value,
-            PaymentEvent(
-                PaymentEventType.PAYMENT_COMPLETED,
-                payment.id,
-                {
-                    "order_id": order_id,
-                    "amount": str(amount),
-                    "currency": currency,
-                    "method": method_enum.value,
-                    "gateway_reference": result.gateway_reference,
-                    "receipt_number": payment.receipt_number,
-                },
-            ),
-        )
+        self._publish_completed(payment)
         return payment
 
     def handle_order_cancelled(self, order_id: str) -> Payment | None:
@@ -120,6 +116,56 @@ class PaymentService:
             self._refund(payment)
             return self.get_payment(payment.id)
         return payment
+
+    def _publish_completed(self, payment: Payment) -> None:
+        self._safe_publish(
+            PaymentEventType.PAYMENT_COMPLETED.value,
+            PaymentEvent(
+                PaymentEventType.PAYMENT_COMPLETED,
+                payment.id,
+                {
+                    "order_id": payment.order_id,
+                    "amount": str(payment.amount),
+                    "currency": payment.currency,
+                    "method": payment.method.value,
+                    "gateway_reference": payment.gateway_reference,
+                    "receipt_number": payment.receipt_number,
+                },
+            ),
+        )
+
+    def _fail(self, payment: Payment, reason: str) -> bool:
+        payment.mark_failed(reason)
+        if not self._repo.compare_and_set_status(payment, PaymentStatus.PENDING):
+            return False
+        self._safe_publish(
+            PaymentEventType.PAYMENT_FAILED.value,
+            PaymentEvent(PaymentEventType.PAYMENT_FAILED, payment.id, {"order_id": payment.order_id, "reason": reason}),
+        )
+        return True
+
+    def reconcile_pending(self, limit: int = 100) -> str | None:
+        """Settles payments left PENDING by a worker that stopped between
+        writing the row and recording the gateway's answer. The gateway is
+        asked what happened to the order's charge; with no confirmed charge
+        the payment fails, which releases the order's stock through
+        payment.failed and order.payment_failed."""
+        cutoff = datetime.now(timezone.utc) - self._reconcile_after
+        settled = []
+        for payment in self._repo.find_pending_before(cutoff, limit):
+            outcome = self._gateways.get_strategy(payment.method).lookup(payment.order_id)
+            if outcome is not None and outcome.success:
+                payment.mark_success(outcome.gateway_reference)
+                if self._repo.compare_and_set_status(payment, PaymentStatus.PENDING):
+                    settled.append(payment.id)
+                    if self._repo.is_cancelled(payment.order_id):
+                        self._refund(payment)
+                    else:
+                        self._publish_completed(payment)
+            elif self._fail(payment, (outcome.failure_reason if outcome else None)
+                            or "No confirmation from the payment gateway; abandoned by reconciliation"):
+                settled.append(payment.id)
+        return f"settled {len(settled)} stuck PENDING payments" if settled else None
 
     def get_payment(self, payment_id: str) -> Payment:
         payment = self._repo.find_by_id(payment_id)

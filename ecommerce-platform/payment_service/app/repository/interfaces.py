@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from datetime import datetime
 
 from app.domain.enums import PaymentStatus
 from app.domain.models import Payment
@@ -23,6 +24,9 @@ class PaymentRepository(ABC):
         """Persists `payment` (status and gateway fields) only if the stored
         status still equals `expected`, and writes the audit row in the same
         transaction. Returns whether this caller won the transition."""
+
+    @abstractmethod
+    def find_pending_before(self, cutoff: datetime, limit: int) -> list[Payment]: ...
 
     @abstractmethod
     def record_cancellation(self, order_id: str) -> None: ...

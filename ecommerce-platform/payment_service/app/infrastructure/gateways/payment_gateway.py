@@ -38,6 +38,12 @@ class PaymentGatewayStrategy(ABC):
         """Simulated gateways accept every refund of a charge they issued."""
         return GatewayResult(success=True, gateway_reference=f"RFND-{gateway_reference}")
 
+    def lookup(self, order_id: str) -> GatewayResult | None:
+        """The gateway's record of the charge for an order, or None if it has
+        none. Simulated charges complete within the call and keep no
+        records, so there is never a charge to find after a crash."""
+        return None
+
 
 class CardGatewayStrategy(PaymentGatewayStrategy):
     def charge(self, amount: Decimal, currency: str, payment_details: dict) -> GatewayResult:
@@ -79,6 +85,9 @@ class SimulatorTestMode(PaymentGatewayStrategy):
 
     def refund(self, gateway_reference: str, amount: Decimal, currency: str) -> GatewayResult:
         return self._inner.refund(gateway_reference, amount, currency)
+
+    def lookup(self, order_id: str) -> GatewayResult | None:
+        return self._inner.lookup(order_id)
 
 
 def _decline_amounts_from_env() -> frozenset[Decimal]:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from mysql.connector import errorcode
 from mysql.connector.errors import IntegrityError
 
@@ -21,9 +23,16 @@ def _row_to_payment(row: dict) -> Payment:
         gateway_reference=row["gateway_reference"],
         receipt_number=row["receipt_number"],
         failure_reason=row["failure_reason"],
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
+        created_at=_utc(row["created_at"]),
+        updated_at=_utc(row["updated_at"]),
     )
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    """DATETIME columns hold UTC but are returned naive (audit item 3)."""
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=timezone.utc)
 
 
 class MySQLPaymentRepository(PaymentRepository):
@@ -97,6 +106,17 @@ class MySQLPaymentRepository(PaymentRepository):
                 payment.updated_at,
             ),
         )
+
+    def find_pending_before(self, cutoff: datetime, limit: int) -> list[Payment]:
+        with self._db.connection() as conn:
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute(
+                "SELECT * FROM payments WHERE status = 'PENDING' AND created_at < %s ORDER BY created_at LIMIT %s",
+                (cutoff.astimezone(timezone.utc).replace(tzinfo=None), limit),
+            )
+            rows = cursor.fetchall()
+            cursor.close()
+        return [_row_to_payment(r) for r in rows]
 
     def record_cancellation(self, order_id: str) -> None:
         with self._db.connection() as conn:

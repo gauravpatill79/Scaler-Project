@@ -36,6 +36,11 @@ class InMemoryPaymentRepository(PaymentRepository):
             self.audit.append((payment.id, expected.value, payment.status.value))
             return True
 
+    def find_pending_before(self, cutoff, limit):
+        with self._lock:
+            rows = [p for p in self._by_id.values() if p.status == PaymentStatus.PENDING and p.created_at < cutoff]
+            return [copy.deepcopy(p) for p in sorted(rows, key=lambda p: p.created_at)[:limit]]
+
     def record_cancellation(self, order_id: str) -> None:
         with self._lock:
             self._cancelled.add(order_id)
