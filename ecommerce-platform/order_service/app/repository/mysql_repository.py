@@ -137,6 +137,18 @@ class MySQLOrderRepository(OrderRepository):
     def find_by_idempotency_key(self, user_id: str, key: str) -> Order | None:
         return self._find_one("SELECT * FROM orders WHERE user_id = %s AND idempotency_key = %s", (user_id, key))
 
+    def find_pending_payment_before(self, cutoff: datetime, limit: int) -> list[Order]:
+        with self._db.connection() as conn:
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute(
+                """SELECT * FROM orders WHERE status = 'PENDING_PAYMENT' AND created_at < %s
+                   ORDER BY created_at LIMIT %s""",
+                (cutoff.astimezone(timezone.utc).replace(tzinfo=None), limit),
+            )
+            rows = cursor.fetchall()
+            cursor.close()
+            return [self._hydrate(conn, row) for row in rows]
+
     def find_by_user(self, user_id: str, limit: int = 50, offset: int = 0) -> list[Order]:
         with self._db.connection() as conn:
             cursor = conn.cursor(dictionary=True)

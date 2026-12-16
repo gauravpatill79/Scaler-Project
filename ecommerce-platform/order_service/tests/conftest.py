@@ -40,7 +40,8 @@ def publisher():
 
 @pytest.fixture
 def service(repo, cart, catalog, publisher):
-    return OrderService(repo, cart, catalog, publisher)
+    # Most tests drive fulfilment explicitly; auto-processing has its own tests.
+    return OrderService(repo, cart, catalog, publisher, auto_processing=False, payment_timeout_minutes=30)
 
 
 @pytest.fixture

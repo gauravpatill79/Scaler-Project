@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from datetime import datetime
 
 from app.domain.enums import OrderStatus
 from app.domain.models import Order
@@ -27,3 +28,6 @@ class OrderRepository(ABC):
 
     @abstractmethod
     def find_by_idempotency_key(self, user_id: str, key: str) -> Order | None: ...
+
+    @abstractmethod
+    def find_pending_payment_before(self, cutoff: datetime, limit: int) -> list[Order]: ...

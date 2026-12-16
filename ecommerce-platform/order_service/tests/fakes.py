@@ -42,6 +42,12 @@ class InMemoryOrderRepository(OrderRepository):
     def find_by_user(self, user_id: str, limit: int = 50, offset: int = 0) -> list[Order]:
         return [copy.deepcopy(o) for o in self.orders.values() if o.user_id == user_id][offset:offset + limit]
 
+    def find_pending_payment_before(self, cutoff, limit):
+        with self._lock:
+            rows = [o for o in self.orders.values()
+                    if o.status == OrderStatus.PENDING_PAYMENT and o.created_at < cutoff]
+            return [copy.deepcopy(o) for o in sorted(rows, key=lambda o: o.created_at)[:limit]]
+
     def find_by_idempotency_key(self, user_id: str, key: str) -> Order | None:
         order_id = self.keys.get((user_id, key))
         return self.find_by_id(order_id) if order_id else None

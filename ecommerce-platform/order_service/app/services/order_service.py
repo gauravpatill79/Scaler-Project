@@ -10,10 +10,14 @@ and logged on failure, matching the pattern used in the earlier services.
 from __future__ import annotations
 
 import logging
+import os
+from datetime import datetime, timedelta, timezone
 
 from app.domain.enums import OrderEventType, OrderStatus
 from app.domain.exceptions import (
+    ConcurrentOrderUpdateError,
     DuplicateIdempotencyKeyError,
+    InvalidOrderStateTransitionError,
     EmptyOrderError,
     OrderNotFoundError,
     ProductNotPurchasableError,
@@ -41,11 +45,23 @@ class OrderService:
         cart_client: CartServiceClient,
         product_client: ProductCatalogClient,
         publisher: EventPublisher,
+        auto_processing: bool | None = None,
+        payment_timeout_minutes: int | None = None,
     ):
         self._repo = repo
         self._cart_client = cart_client
         self._product_client = product_client
         self._publisher = publisher
+        # Fulfilment policy: a paid order goes straight to PROCESSING; admins
+        # then mark it SHIPPED and DELIVERED.
+        self._auto_processing = (
+            os.getenv("ORDER_AUTO_PROCESSING", "true").lower() == "true" if auto_processing is None else auto_processing
+        )
+        self._payment_timeout = timedelta(
+            minutes=payment_timeout_minutes
+            if payment_timeout_minutes is not None
+            else int(os.getenv("ORDER_PAYMENT_TIMEOUT_MINUTES", "30"))
+        )
 
     def _safe_publish(self, topic: str, event: OrderEvent) -> None:
         try:
@@ -153,11 +169,33 @@ class OrderService:
 
     def handle_payment_confirmed(self, order_id: str) -> Order:
         order = self.get_order(order_id)
-        if order.status in TERMINAL_STATUSES:
-            # Payment Service refunds a charge for a cancelled order itself.
+        if order.status in TERMINAL_STATUSES or order.status in (OrderStatus.PROCESSING, OrderStatus.SHIPPED):
+            # Already past payment (a redelivery), or cancelled: Payment
+            # Service refunds a charge for a cancelled order itself.
             logger.info("Ignoring payment confirmation for order %s in status %s", order_id, order.status.value)
             return order
-        return self._transition_and_save(order, OrderStatus.PAID, OrderEventType.ORDER_PAID)
+        if order.status == OrderStatus.PENDING_PAYMENT:
+            order = self._transition_and_save(order, OrderStatus.PAID, OrderEventType.ORDER_PAID)
+        # Also reached when a previous delivery stopped between the two
+        # transitions, so the order does not stay PAID forever.
+        if self._auto_processing and order.status == OrderStatus.PAID:
+            order = self._transition_and_save(order, OrderStatus.PROCESSING, OrderEventType.ORDER_PROCESSING)
+        return order
+
+    def expire_unpaid_orders(self, limit: int = 100) -> str | None:
+        """Cancels orders still awaiting payment after the timeout. The
+        resulting order.cancelled releases the stock hold and makes Payment
+        refuse, or refund, a late charge. Returns a summary when it did work."""
+        cutoff = datetime.now(timezone.utc) - self._payment_timeout
+        expired = 0
+        for order in self._repo.find_pending_payment_before(cutoff, limit):
+            try:
+                self._transition_and_save(order, OrderStatus.CANCELLED, OrderEventType.ORDER_CANCELLED)
+                expired += 1
+            except (ConcurrentOrderUpdateError, InvalidOrderStateTransitionError):
+                # Paid or cancelled in the meantime; nothing to expire.
+                continue
+        return f"cancelled {expired} unpaid orders older than {self._payment_timeout}" if expired else None
 
     def handle_payment_failed(self, order_id: str) -> Order:
         order = self.get_order(order_id)
