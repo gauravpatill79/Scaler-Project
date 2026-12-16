@@ -28,5 +28,12 @@ class Database:
     def carts(self) -> Collection:
         return self._db["carts"]
 
+    def ensure_indexes(self) -> None:
+        """Idempotent. mongo_init.js only runs on an empty volume, so indexes
+        added later are created here at startup."""
+        self.carts.create_index("user_id", unique=True)
+        self.carts.create_index([("status", 1), ("updated_at", 1)])
+        self.carts.create_index("items.product_id")
+
     def ping(self) -> None:
         self._client.admin.command("ping")

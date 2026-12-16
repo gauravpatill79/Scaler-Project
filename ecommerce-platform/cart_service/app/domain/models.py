@@ -31,6 +31,9 @@ class CartItem:
     price_snapshot: Decimal
     quantity: int
     added_at: datetime = field(default_factory=_utcnow)
+    # Set from catalog events ("discontinued", "out_of_stock", "only N in
+    # stock") so the cart can show the line as unavailable before checkout.
+    unavailable_reason: str | None = None
 
     def line_total(self) -> Decimal:
         return self.price_snapshot * self.quantity
@@ -42,6 +45,9 @@ class Cart:
     id: str = field(default_factory=_new_id)
     items: list[CartItem] = field(default_factory=list)
     status: CartStatus = CartStatus.ACTIVE
+    # Optimistic-concurrency token: the repository saves only if the stored
+    # version is still the one that was read.
+    version: int = 0
     created_at: datetime = field(default_factory=_utcnow)
     updated_at: datetime = field(default_factory=_utcnow)
 
@@ -70,6 +76,22 @@ class Cart:
                 CartItem(product_id=product_id, name_snapshot=name, price_snapshot=price, quantity=quantity)
             )
         self.updated_at = _utcnow()
+
+    def apply_price(self, product_id: str, price: Decimal) -> bool:
+        item = self._find_item(product_id)
+        if item is None or item.price_snapshot == price:
+            return False
+        item.price_snapshot = price
+        self.updated_at = _utcnow()
+        return True
+
+    def apply_availability(self, product_id: str, reason: str | None) -> bool:
+        item = self._find_item(product_id)
+        if item is None or item.unavailable_reason == reason or item.unavailable_reason == "discontinued":
+            return False
+        item.unavailable_reason = reason
+        self.updated_at = _utcnow()
+        return True
 
     def update_quantity(self, product_id: str, quantity: int) -> None:
         if quantity < 1:

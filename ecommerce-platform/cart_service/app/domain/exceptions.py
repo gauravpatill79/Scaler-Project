@@ -37,6 +37,13 @@ class ProductUnavailableError(DomainError):
         super().__init__(f"Product '{product_id}' is unavailable: {reason}")
 
 
+class ConcurrentCartUpdateError(DomainError):
+    http_status = 409
+
+    def __init__(self, user_id: str):
+        super().__init__(f"Cart for user '{user_id}' changed concurrently; retry the request")
+
+
 class ProductCatalogUnreachableError(DomainError):
     http_status = 503
 

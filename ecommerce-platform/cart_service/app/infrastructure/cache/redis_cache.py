@@ -54,6 +54,7 @@ def _deserialize(raw: str) -> Cart:
             price_snapshot=Decimal(i["price_snapshot"]),
             quantity=i["quantity"],
             added_at=datetime.fromisoformat(i["added_at"]),
+            unavailable_reason=i.get("unavailable_reason"),
         )
         for i in body["items"]
     ]
@@ -62,6 +63,7 @@ def _deserialize(raw: str) -> Cart:
         user_id=body["user_id"],
         items=items,
         status=CartStatus(body["status"]),
+        version=body.get("version", 0),
         created_at=datetime.fromisoformat(body["created_at"]),
         updated_at=datetime.fromisoformat(body["updated_at"]),
     )

@@ -1,3 +1,6 @@
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
@@ -6,9 +9,22 @@ from app.api.routes import router as cart_router
 from app.api.security import check_secrets
 from app.infrastructure.db.database import Database
 
+logger = logging.getLogger(__name__)
+
 check_secrets()
 
-app = FastAPI(title="Cart Service", version="1.0.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Best-effort: /ready reports Mongo problems, and the worker also
+    # creates the indexes.
+    try:
+        Database.instance().ensure_indexes()
+    except Exception:
+        logger.exception("Could not ensure cart indexes at startup")
+    yield
+
+
+app = FastAPI(title="Cart Service", version="1.0.0", lifespan=lifespan)
 app.include_router(cart_router)
 
 

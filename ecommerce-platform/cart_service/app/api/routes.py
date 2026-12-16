@@ -24,6 +24,8 @@ def _to_response(cart: Cart) -> CartResponse:
                 price_snapshot=i.price_snapshot,
                 quantity=i.quantity,
                 line_total=i.line_total(),
+                available=i.unavailable_reason is None,
+                unavailable_reason=i.unavailable_reason,
             )
             for i in cart.items
         ],
