@@ -431,7 +431,8 @@ class Smoke:
         product_id, _ = self.step(s, "product with stock 4", lambda: self.create_product(Decimal("99.00"), 4))
         self.step(s, "add 1 to cart", lambda: self.add_to_cart(user_id, token, product_id, 1))
         order_id = self.step(s, "place order", lambda: self.place_order(user_id, token))["id"]
-        self.step(s, "order PAID", lambda: self.wait_order_status(order_id, token, "PAID"))
+        self.step(s, "order paid (PAID or PROCESSING)",
+                  lambda: self.wait_order_status(order_id, token, "PAID", "PROCESSING"))
         self.step(
             s,
             "stock reserved (4 -> 3)",
@@ -507,12 +508,13 @@ class Smoke:
 
         if len(orders) == 1:
             print("  note  the second checkout was rejected early (409); the reservation path was not exercised")
-            self.step(s, "the accepted order is PAID", lambda: self.wait_order_status(*orders[0], "PAID"))
+            self.step(s, "the accepted order is paid",
+                      lambda: self.wait_order_status(*orders[0], "PAID", "PROCESSING"))
         else:
 
             def settled():
                 statuses = sorted(self.order(o, t)["status"] for o, t in orders)
-                return statuses == ["CANCELLED", "PAID"] and statuses
+                return statuses[0] == "CANCELLED" and statuses[1] in ("PAID", "PROCESSING") and statuses
 
             self.step(
                 s,
@@ -558,6 +560,25 @@ class Smoke:
             lambda: wait_for("stock 3", lambda: self.product(product_id)["stock_quantity"] == 3),
         )
         self.step(s, "payment failed email sent", lambda: self.wait_subject(user_id, token, r"^Payment failed"))
+
+    def catalog_changes_reach_carts(self, s: str) -> None:
+        user_id, _, _, tokens = self.step(s, "new customer", self.new_customer)
+        token = tokens["access_token"]
+        product_id, _ = self.step(s, "product priced 50.00", lambda: self.create_product(Decimal("50.00"), 5))
+        self.step(s, "add to cart", lambda: self.add_to_cart(user_id, token, product_id, 1))
+
+        def line():
+            items = self.c.call("GET", "cart", f"/api/v1/carts/{user_id}", token=token).json()["items"]
+            return next(i for i in items if i["product_id"] == product_id)
+
+        self.step(s, "admin changes the price to 45.00", lambda: self.c.call(
+            "PATCH", "catalog", f"/api/v1/products/{product_id}/price", token=self.admin(), json={"price": "45.00"}))
+        self.step(s, "cart shows the new price (cart worker, via Kafka)", lambda: wait_for(
+            "cart price 45.00", lambda: Decimal(str(line()["price_snapshot"])) == Decimal("45.00")))
+        self.step(s, "admin discontinues the product", lambda: self.c.call(
+            "POST", "catalog", f"/api/v1/products/{product_id}/discontinue", token=self.admin()))
+        self.step(s, "cart flags the line as unavailable", lambda: wait_for(
+            "line unavailable", lambda: line()["unavailable_reason"] == "discontinued" and not line()["available"]))
 
     def password_reset_path(self, s: str) -> None:
         user_id, email, password, tokens = self.step(s, "new customer", self.new_customer)
@@ -637,6 +658,7 @@ class Smoke:
             ("oversell path", self.oversell_path),
             ("payment failure path", self.payment_failure_path),
             ("password reset path", self.password_reset_path),
+            ("catalog changes reach carts", self.catalog_changes_reach_carts),
         ]:
             self.scenario(name, fn)
         failed = [r for r in self.results if r[2] != "ok"]

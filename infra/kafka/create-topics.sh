@@ -12,6 +12,10 @@ TOPICS=(
   cart.item_added cart.item_removed cart.item_quantity_updated cart.cleared cart.checked_out
   order.created order.paid order.processing order.shipped order.delivered order.cancelled order.payment_failed
   payment.completed payment.failed payment.refunded
+  # Dead-letter topics, one per consumer group (see consumer_loop.py).
+  dlq.order-service-payment-consumer dlq.payment-service-order-consumer
+  dlq.product-catalog-stock-consumer dlq.notification-service-consumer
+  dlq.cart-service-product-consumer
 )
 for topic in "${TOPICS[@]}"; do
   /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP" --create --if-not-exists \

@@ -9,6 +9,7 @@ x-service-env: &service-env
   DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
   JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
   INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:-internal-dev-secret-change-me}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
 
 x-http-healthcheck: &http-healthcheck
   test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:' + __import__('os').environ['PORT'] + '/ready', timeout=3).status == 200 else 1)"]
@@ -36,7 +37,9 @@ services:
     image: mysql:8.0
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
-    command: ["--default-time-zone=+00:00"]
+    # Every service pool opens its connections at start-up: 5 APIs x 20 plus
+    # 4 workers x 4, and integration tests, exceed the default of 151.
+    command: ["--default-time-zone=+00:00", "--max-connections=300"]
     ports: ["127.0.0.1:3306:3306"]
     volumes:
       - mysql-data:/var/lib/mysql
@@ -179,6 +182,8 @@ services:
       # password when ENVIRONMENT is not development.
       ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:-admin@example.com}
       ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-admin-dev-password-change-me}
+      # Google Sign-In OAuth client id; sign-in with Google returns 503 when unset.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     depends_on: *infra-ready
     healthcheck: *http-healthcheck
 
@@ -196,6 +201,7 @@ services:
     healthcheck: *http-healthcheck
 
   product-catalog-consumer:
+    restart: unless-stopped
     build: ./ecommerce-platform/product_catalog_service
     command: ["python", "-m", "app.consumer"]
     environment:
@@ -203,6 +209,7 @@ services:
       DB_NAME: product_catalog_db
       ELASTICSEARCH_URL: http://elasticsearch:9200
       CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
+      DB_POOL_SIZE: "4"
     depends_on:
       <<: *infra-ready
       elasticsearch:
@@ -211,13 +218,15 @@ services:
 
   cart-service:
     build: ./ecommerce-platform/cart_service
-    environment:
+    environment: &cart-env
       <<: *service-env
       PORT: "8003"
       MONGO_URI: mongodb://mongodb:27017
       MONGO_DB_NAME: cart_service_db
       REDIS_HOST: redis
       PRODUCT_CATALOG_SERVICE_URL: http://product-catalog-service:8002
+      CART_ABANDON_AFTER_DAYS: ${CART_ABANDON_AFTER_DAYS:-7}
+      CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -227,6 +236,20 @@ services:
         condition: service_healthy
     healthcheck: *http-healthcheck
 
+  cart-consumer:
+    restart: unless-stopped
+    build: ./ecommerce-platform/cart_service
+    command: ["python", "-m", "app.consumer"]
+    environment: *cart-env
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *worker-healthcheck
+
   order-service:
     build: ./ecommerce-platform/order_service
     environment: &order-env
@@ -235,14 +258,19 @@ services:
       DB_NAME: order_service_db
       CART_SERVICE_URL: http://cart-service:8003
       PRODUCT_CATALOG_SERVICE_URL: http://product-catalog-service:8002
+      ORDER_AUTO_PROCESSING: ${ORDER_AUTO_PROCESSING:-true}
+      ORDER_PAYMENT_TIMEOUT_MINUTES: ${ORDER_PAYMENT_TIMEOUT_MINUTES:-30}
       CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
     depends_on: *infra-ready
     healthcheck: *http-healthcheck
 
   order-consumer:
+    restart: unless-stopped
     build: ./ecommerce-platform/order_service
     command: ["python", "-m", "app.consumer"]
-    environment: *order-env
+    environment:
+      <<: *order-env
+      DB_POOL_SIZE: "4"
     depends_on: *infra-ready
     healthcheck: *worker-healthcheck
 
@@ -256,14 +284,18 @@ services:
       # amounts are declined, so the payment-failure path is testable.
       PAYMENT_SIMULATOR_DECLINE_AMOUNTS: ${PAYMENT_SIMULATOR_DECLINE_AMOUNTS:-666.00}
       PAYMENT_SIMULATOR_LATENCY_MS: ${PAYMENT_SIMULATOR_LATENCY_MS:-0}
+      PAYMENT_RECONCILE_AFTER_MINUTES: ${PAYMENT_RECONCILE_AFTER_MINUTES:-10}
       CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
     depends_on: *infra-ready
     healthcheck: *http-healthcheck
 
   payment-consumer:
+    restart: unless-stopped
     build: ./ecommerce-platform/payment_service
     command: ["python", "-m", "app.consumer"]
-    environment: *payment-env
+    environment:
+      <<: *payment-env
+      DB_POOL_SIZE: "4"
     depends_on: *infra-ready
     healthcheck: *worker-healthcheck
 
@@ -275,14 +307,18 @@ services:
       DB_NAME: notification_service_db
       EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
       EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-no-reply@example.com}
+      PARKED_EVENT_TTL_HOURS: ${PARKED_EVENT_TTL_HOURS:-72}
       CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
     depends_on: *infra-ready
     healthcheck: *http-healthcheck
 
   notification-consumer:
+    restart: unless-stopped
     build: ./ecommerce-platform/notification_service
     command: ["python", "-m", "app.consumer"]
-    environment: *notification-env
+    environment:
+      <<: *notification-env
+      DB_POOL_SIZE: "4"
     depends_on: *infra-ready
     healthcheck: *worker-healthcheck
 
