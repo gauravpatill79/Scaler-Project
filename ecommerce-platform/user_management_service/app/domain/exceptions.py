@@ -40,6 +40,27 @@ class AccountLockedError(DomainError):
         )
 
 
+class SocialLoginNotConfiguredError(DomainError):
+    http_status = 503
+
+    def __init__(self, provider: str):
+        super().__init__(f"Sign-in with {provider} is not configured on this server")
+
+
+class SocialEmailNotVerifiedError(DomainError):
+    http_status = 403
+
+    def __init__(self):
+        super().__init__("The social account's email address is not verified by the provider")
+
+
+class SocialAccountAlreadyLinkedError(DomainError):
+    http_status = 409
+
+    def __init__(self, provider: str):
+        super().__init__(f"This {provider} account is already linked")
+
+
 class InvalidOrExpiredTokenError(DomainError):
     http_status = 400
 

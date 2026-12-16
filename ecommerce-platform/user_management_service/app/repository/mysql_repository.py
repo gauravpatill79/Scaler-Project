@@ -6,7 +6,7 @@ from mysql.connector import errorcode
 from mysql.connector.errors import IntegrityError
 
 from app.domain.enums import AuthProviderType, UserRole, UserStatus
-from app.domain.exceptions import UserAlreadyExistsError
+from app.domain.exceptions import SocialAccountAlreadyLinkedError, UserAlreadyExistsError
 from app.domain.models import PasswordResetToken, SocialAccount, User, UserProfile, UserSession
 from app.infrastructure.db.database import Database
 from app.repository.interfaces import (
@@ -228,10 +228,15 @@ class MySQLSocialAccountRepository(SocialAccountRepository):
             VALUES (%(id)s, %(user_id)s, %(provider)s, %(provider_user_id)s, %(linked_at)s)
         """
         params = {**vars(account), "provider": account.provider.value}
-        with self._db.connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(query, params)
-            cursor.close()
+        try:
+            with self._db.connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(query, params)
+                cursor.close()
+        except IntegrityError as exc:
+            if exc.errno == errorcode.ER_DUP_ENTRY:
+                raise SocialAccountAlreadyLinkedError(account.provider.value) from exc
+            raise
 
     def find_by_provider_id(self, provider: str, provider_user_id: str) -> SocialAccount | None:
         with self._db.connection() as conn:

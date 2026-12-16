@@ -5,7 +5,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from app.domain.enums import UserStatus
-from app.domain.exceptions import UserAlreadyExistsError
+from app.domain.exceptions import SocialAccountAlreadyLinkedError, UserAlreadyExistsError
 from app.domain.models import PasswordResetToken, SocialAccount, User, UserProfile, UserSession
 from app.infrastructure.messaging.event_publisher import EventPublisher, UserEvent
 from app.infrastructure.security.password_hasher import PasswordHasher
@@ -88,6 +88,8 @@ class InMemorySocialRepository(SocialAccountRepository):
         self.accounts: list[SocialAccount] = []
 
     def save(self, account: SocialAccount) -> None:
+        if self.find_by_provider_id(account.provider.value, account.provider_user_id) is not None:
+            raise SocialAccountAlreadyLinkedError(account.provider.value)
         self.accounts.append(account)
 
     def find_by_provider_id(self, provider: str, provider_user_id: str) -> SocialAccount | None:

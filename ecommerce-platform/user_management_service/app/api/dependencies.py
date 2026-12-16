@@ -10,6 +10,7 @@ from functools import lru_cache
 
 from app.domain.enums import AuthProviderType
 from app.infrastructure.messaging.event_publisher import EventPublisher, KafkaEventPublisher
+from app.infrastructure.security.google_verifier import GoogleIdTokenVerifier
 from app.infrastructure.security.password_hasher import BcryptPasswordHasher, PasswordHasher
 from app.infrastructure.security.token_service import JWTTokenService, TokenService
 from app.repository.interfaces import (
@@ -73,17 +74,19 @@ def get_event_publisher() -> EventPublisher:
     return KafkaEventPublisher()
 
 
-def _dummy_social_token_verifier(id_token: str) -> tuple[str, str]:
-    """Placeholder — replace with real Google/Facebook/Apple SDK verification."""
-    raise NotImplementedError("Wire up a real provider SDK here")
-
-
 @lru_cache
 def get_auth_providers() -> list[AuthProvider]:
+    # Facebook and Apple are not offered (decision 6); their AuthProviderType
+    # values have no provider, so such logins are rejected as invalid.
     return [
         EmailPasswordAuthProvider(get_user_repository(), get_password_hasher()),
         SocialAuthProvider(
-            AuthProviderType.GOOGLE, get_user_repository(), get_social_repository(), _dummy_social_token_verifier
+            AuthProviderType.GOOGLE,
+            get_user_repository(),
+            get_social_repository(),
+            GoogleIdTokenVerifier(),
+            get_profile_repository(),
+            get_event_publisher(),
         ),
     ]
 
