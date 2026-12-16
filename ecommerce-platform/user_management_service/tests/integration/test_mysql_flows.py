@@ -166,3 +166,23 @@ def test_concurrent_failed_logins_are_all_counted_and_lock(svc):
 
     svc.users.unlock(user.id)
     assert _login(svc, email, "password-1").access_token
+
+
+def test_more_concurrent_requests_than_connections_wait_instead_of_failing(mysql_database):
+    """Audit N4: the pool used to raise 'pool exhausted' immediately."""
+    from app.infrastructure.db.database import Database
+
+    db = Database(pool_size=4)
+    barrier = threading.Barrier(16)
+
+    def query(_):
+        barrier.wait(timeout=10)
+        with db.connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT SLEEP(0.05)")
+            cursor.fetchall()
+            cursor.close()
+        return True
+
+    with ThreadPoolExecutor(16) as pool:
+        assert all(pool.map(query, range(16)))
