@@ -1,0 +1,36 @@
+# Unit and contract tests on every push; integration and smoke tests against
+# the full compose stack on main. Nothing in this repository pushes it.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: make venv PYTHON=.venv/bin/python
+      - run: make unit PYTHON=.venv/bin/python
+
+  integration:
+    if: github.ref == 'refs/heads/main'
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: make venv PYTHON=.venv/bin/python
+      - run: docker compose up --build -d --wait --wait-timeout 600
+      - run: make integration PYTHON=.venv/bin/python
+      - run: make smoke PYTHON=.venv/bin/python
+      - if: failure()
+        run: docker compose logs --no-color > compose.log && tail -n 400 compose.log
+      - if: always()
+        run: docker compose down -v
