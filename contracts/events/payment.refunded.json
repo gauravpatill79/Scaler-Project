@@ -1,0 +1,19 @@
+{
+  "topic": "payment.refunded",
+  "publisher": "payment_service",
+  "consumers": [
+    "notification_service"
+  ],
+  "key": "payment_id",
+  "description": "Refunded after cancellation (at most once per payment).",
+  "optional_payload_fields": [],
+  "free_form_payload": false,
+  "example": {
+    "event_type": "payment.refunded",
+    "payment_id": "a0517293-5e6f-4071-c234-4e5f60718293",
+    "payload": {
+      "order_id": "9f406182-4d5e-4f60-b123-3d4e5f607182"
+    },
+    "occurred_at": "2026-12-21T10:15:30.123456+00:00"
+  }
+}

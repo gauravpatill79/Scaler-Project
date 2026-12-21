@@ -1,0 +1,22 @@
+{
+  "topic": "user.registered",
+  "publisher": "user_management_service",
+  "consumers": [
+    "notification_service"
+  ],
+  "key": "user_id",
+  "description": "An account was created (email/password or first social sign-in). Notification sends the welcome email and records the contact. provider is present only for social sign-up (GOOGLE).",
+  "optional_payload_fields": [
+    "provider"
+  ],
+  "free_form_payload": false,
+  "example": {
+    "event_type": "user.registered",
+    "user_id": "3f1c2b8e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+    "payload": {
+      "email": "ana@example.com",
+      "provider": "GOOGLE"
+    },
+    "occurred_at": "2026-12-21T10:15:30.123456+00:00"
+  }
+}

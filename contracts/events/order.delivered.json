@@ -1,0 +1,17 @@
+{
+  "topic": "order.delivered",
+  "publisher": "order_service",
+  "consumers": [
+    "notification_service"
+  ],
+  "key": "order_id",
+  "description": "Delivered.",
+  "optional_payload_fields": [],
+  "free_form_payload": false,
+  "example": {
+    "event_type": "order.delivered",
+    "order_id": "9f406182-4d5e-4f60-b123-3d4e5f607182",
+    "payload": {},
+    "occurred_at": "2026-12-21T10:15:30.123456+00:00"
+  }
+}

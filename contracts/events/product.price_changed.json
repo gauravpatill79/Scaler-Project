@@ -1,0 +1,20 @@
+{
+  "topic": "product.price_changed",
+  "publisher": "product_catalog_service",
+  "consumers": [
+    "cart_service"
+  ],
+  "key": "product_id",
+  "description": "Prices are decimal strings. Cart updates line prices.",
+  "optional_payload_fields": [],
+  "free_form_payload": false,
+  "example": {
+    "event_type": "product.price_changed",
+    "product_id": "7d2e4f60-2b3c-4d5e-9f01-1b2c3d4e5f60",
+    "payload": {
+      "old_price": "249.00",
+      "new_price": "229.00"
+    },
+    "occurred_at": "2026-12-21T10:15:30.123456+00:00"
+  }
+}

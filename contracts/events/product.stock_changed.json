@@ -1,0 +1,23 @@
+{
+  "topic": "product.stock_changed",
+  "publisher": "product_catalog_service",
+  "consumers": [
+    "cart_service"
+  ],
+  "key": "product_id",
+  "description": "Stock changed by an admin adjustment or by an order's reservation/release (then order_id is present). Cart flags lines that exceed new_quantity.",
+  "optional_payload_fields": [
+    "order_id"
+  ],
+  "free_form_payload": false,
+  "example": {
+    "event_type": "product.stock_changed",
+    "product_id": "7d2e4f60-2b3c-4d5e-9f01-1b2c3d4e5f60",
+    "payload": {
+      "delta": -2,
+      "new_quantity": 3,
+      "order_id": "9f406182-4d5e-4f60-b123-3d4e5f607182"
+    },
+    "occurred_at": "2026-12-21T10:15:30.123456+00:00"
+  }
+}

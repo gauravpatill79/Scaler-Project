@@ -1,0 +1,17 @@
+{
+  "topic": "user.profile_updated",
+  "publisher": "user_management_service",
+  "consumers": [],
+  "key": "user_id",
+  "description": "Profile fields changed; the payload holds exactly the fields that were set.",
+  "optional_payload_fields": [],
+  "free_form_payload": true,
+  "example": {
+    "event_type": "user.profile_updated",
+    "user_id": "3f1c2b8e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+    "payload": {
+      "city": "Pune"
+    },
+    "occurred_at": "2026-12-21T10:15:30.123456+00:00"
+  }
+}
