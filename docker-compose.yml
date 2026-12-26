@@ -32,7 +32,6 @@ x-infra-ready: &infra-ready
     condition: service_completed_successfully
 
 services:
-  # ---------------------------------------------------------------- infra
   mysql:
     image: mysql:8.0
     environment:
@@ -69,9 +68,10 @@ services:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
       # PLAINTEXT is the in-network listener for containers; EXTERNAL is
-      # advertised as localhost:9092 for tests and tools on the host.
+      # advertised as 127.0.0.1 because the port is bound to IPv4 only; with
+      # localhost, host clients lose about 2 s per connection trying IPv6.
       KAFKA_LISTENERS: PLAINTEXT://:19092,CONTROLLER://:9093,EXTERNAL://:9092
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,EXTERNAL://localhost:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,EXTERNAL://127.0.0.1:9092
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
@@ -80,6 +80,8 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # The image defaults to /tmp, which is lost with the container.
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
     ports: ["127.0.0.1:9092:9092"]
     volumes:
@@ -139,7 +141,6 @@ services:
       timeout: 3s
       retries: 20
 
-  # ---------------------------------------------------------------- gateway
   # The only service port published to the host. docker-compose.debug.yml
   # publishes the individual services for debugging.
   gateway:
@@ -171,7 +172,6 @@ services:
       payment-service: {condition: service_healthy}
       notification-service: {condition: service_healthy}
 
-  # ---------------------------------------------------------------- services
   user-management-service:
     build: ./ecommerce-platform/user_management_service
     environment:

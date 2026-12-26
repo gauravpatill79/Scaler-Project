@@ -1,5 +1,5 @@
 """Publishing and consuming through a real Kafka broker (KAFKA_BOOTSTRAP_SERVERS,
-default localhost:9092): an order event survives the round trip in the
+default 127.0.0.1:9092): an order event survives the round trip in the
 contract shape, and a failing message is dead-lettered with its origin."""
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from app.infrastructure.messaging.event_publisher import KafkaEventPublisher, Or
 from tests.contracts import assert_conforms
 
 pytestmark = pytest.mark.integration
-BOOTSTRAP = "localhost:9092"
+BOOTSTRAP = "127.0.0.1:9092"
 
 
 @pytest.fixture
