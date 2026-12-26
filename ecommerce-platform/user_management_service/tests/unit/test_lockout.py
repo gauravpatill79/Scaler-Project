@@ -1,4 +1,4 @@
-"""Audit item 8: repeated failed sign-ins lock the account for a while
+"""Repeated failed sign-ins lock the account for a while
 instead of suspending it permanently, and an admin can unlock it."""
 from __future__ import annotations
 

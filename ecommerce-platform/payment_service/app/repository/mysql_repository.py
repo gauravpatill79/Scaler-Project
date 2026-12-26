@@ -29,7 +29,7 @@ def _row_to_payment(row: dict) -> Payment:
 
 
 def _utc(value: datetime | None) -> datetime | None:
-    """DATETIME columns hold UTC but are returned naive (audit item 3)."""
+    """DATETIME columns hold UTC but are returned naive."""
     if value is None or value.tzinfo is not None:
         return value
     return value.replace(tzinfo=timezone.utc)

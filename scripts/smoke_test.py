@@ -106,7 +106,6 @@ class Smoke:
         self.results: list[tuple[str, str, str]] = []
         self.admin_token: str | None = None
 
-    # ------------------------------------------------------------ plumbing
     def step(self, scenario: str, name: str, fn):
         try:
             value = fn()
@@ -126,7 +125,6 @@ class Smoke:
         except Exception:
             print(f"  -- scenario '{name}' aborted at the failed step")
 
-    # ------------------------------------------------------------ helpers
     def admin(self) -> str:
         if self.admin_token is None:
             email = os.getenv("SMOKE_ADMIN_EMAIL", "admin@example.com")
@@ -241,7 +239,6 @@ class Smoke:
             lambda: next((s for s in self.notification_subjects(user_id, token) if re.search(pattern, s)), None),
         )
 
-    # ------------------------------------------------------------ scenarios
     def authorization(self, s: str) -> None:
         owner_id, _, _, owner = self.step(s, "customer A", self.new_customer)
         _, _, _, other = self.step(s, "customer B", self.new_customer)
@@ -648,7 +645,6 @@ class Smoke:
                 match = re.search(r"[?&]token=([A-Za-z0-9_\-%]+)", block) or match
         return match.group(1) if match else None
 
-    # ------------------------------------------------------------ main
     def run(self) -> int:
         print(f"Smoke test against {'gateway ' + GATEWAY if GATEWAY else 'direct service ports'}")
         for name, fn in [

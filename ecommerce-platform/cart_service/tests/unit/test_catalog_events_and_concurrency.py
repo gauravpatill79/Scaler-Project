@@ -1,5 +1,5 @@
-"""Cart reactions to catalog events, the abandoned-cart job, and audit M2
-(concurrent cart updates no longer overwrite each other)."""
+"""Cart reactions to catalog events, the abandoned-cart job, and
+concurrent updates that must not overwrite each other."""
 from __future__ import annotations
 
 import threading

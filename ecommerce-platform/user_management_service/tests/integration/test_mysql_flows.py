@@ -169,7 +169,7 @@ def test_concurrent_failed_logins_are_all_counted_and_lock(svc):
 
 
 def test_more_concurrent_requests_than_connections_wait_instead_of_failing(mysql_database):
-    """Audit N4: the pool used to raise 'pool exhausted' immediately."""
+    """The pool used to raise 'pool exhausted' immediately."""
     from app.infrastructure.db.database import Database
 
     db = Database(pool_size=4)

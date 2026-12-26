@@ -1,4 +1,4 @@
-"""Audit item 16: default secrets are refused outside development; and
+"""Default secrets are refused outside development; and
 token verification rules shared by every service's security module."""
 from __future__ import annotations
 

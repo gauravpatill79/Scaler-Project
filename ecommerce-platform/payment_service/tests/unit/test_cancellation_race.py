@@ -1,4 +1,4 @@
-"""Regression tests for audit finding C2 (charge after cancel) and change C.
+"""Charging and cancelling the same order in every sequence.
 
 Invariant: once an order is cancelled, no payment for it ends in SUCCESS,
 and no payment is refunded twice."""

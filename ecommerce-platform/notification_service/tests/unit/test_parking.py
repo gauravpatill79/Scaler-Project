@@ -1,4 +1,4 @@
-"""Audit item 11: events whose recipient is not known yet are parked and
+"""Events whose recipient is not known yet are parked and
 delivered when the contact arrives, instead of being dropped."""
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Stock reservation on order events (change B)."""
+"""Stock reservation on order events."""
 from __future__ import annotations
 
 import random

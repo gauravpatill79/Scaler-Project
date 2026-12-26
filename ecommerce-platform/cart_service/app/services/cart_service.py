@@ -180,8 +180,6 @@ class CartService:
         )
         return cart
 
-    # ---- reactions to catalog events and scheduled jobs ----
-
     def _apply_to_carts_with(self, product_id: str, change: Callable[[Cart], bool]) -> int:
         updated = 0
         for user_id in self._repo.find_user_ids_with_product(product_id):

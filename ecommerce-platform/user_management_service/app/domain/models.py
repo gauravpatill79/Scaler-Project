@@ -105,8 +105,6 @@ class User:
     created_at: datetime = field(default_factory=_utcnow)
     updated_at: datetime = field(default_factory=_utcnow)
 
-    # ---- behaviour lives on the entity, not scattered across services ----
-
     def activate(self) -> None:
         self.status = UserStatus.ACTIVE
         self.updated_at = _utcnow()

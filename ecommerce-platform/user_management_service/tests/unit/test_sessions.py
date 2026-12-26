@@ -1,4 +1,4 @@
-"""Session management (PRD 6.2, change A): login issues an access token and
+"""Session management (PRD 6.2): login issues an access token and
 a rotating opaque refresh token; reuse of a rotated token revokes the user's
 sessions; logout revokes the presented session."""
 from __future__ import annotations

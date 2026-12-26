@@ -1,4 +1,4 @@
-"""PRD 1.1 / audit item 9: registration and sign-in with Google."""
+"""Registration and sign-in with Google."""
 from __future__ import annotations
 
 import pytest

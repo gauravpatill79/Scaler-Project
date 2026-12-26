@@ -14,7 +14,7 @@ def _topics(publisher):
 
 
 def test_stale_transition_cannot_overwrite_a_concurrent_cancel(service, repo, place):
-    """Audit H3: a consumer that read PENDING_PAYMENT must not turn a
+    """A consumer that read PENDING_PAYMENT must not turn a
     cancelled order into PAID."""
     order = place()
     stale = repo.find_by_id(order.id)

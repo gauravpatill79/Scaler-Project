@@ -1,4 +1,4 @@
-"""Regression tests for audit item 1: a checked-out cart must not carry its
+"""A checked-out cart must not carry its
 items into the next order."""
 from __future__ import annotations
 

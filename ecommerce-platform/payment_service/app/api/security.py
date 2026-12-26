@@ -93,4 +93,4 @@ def require_admin(principal: Principal = Depends(current_principal)) -> Principa
 def ensure_owner(principal: Principal, user_id: str, allow_admin: bool = False) -> None:
     if principal.subject == user_id or (allow_admin and principal.is_admin):
         return
-    raise _forbidden("You can only access your own resources")
+    raise _forbidden("Only the owner can access this resource")

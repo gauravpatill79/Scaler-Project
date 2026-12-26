@@ -19,7 +19,7 @@ def test_reset_token_is_single_use(ctx):
 
 
 def test_concurrent_confirms_with_one_token_have_one_winner(ctx):
-    """Audit M3: the token was read, then marked used unconditionally."""
+    """The token was read, then marked used unconditionally."""
     user = ctx.user_service.register("ana@example.com", "old-password")
     raw = ctx.reset.request_reset("ana@example.com")
     original_find = ctx.resets.find_valid_by_hash

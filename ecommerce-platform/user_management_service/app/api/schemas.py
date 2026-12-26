@@ -5,8 +5,6 @@ from datetime import datetime
 from pydantic import BaseModel, EmailStr, Field
 
 
-# ---- Requests ----
-
 class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8)
@@ -40,8 +38,6 @@ class ConfirmPasswordResetRequest(BaseModel):
     token: str
     new_password: str = Field(min_length=8)
 
-
-# ---- Responses ----
 
 class UserResponse(BaseModel):
     id: str

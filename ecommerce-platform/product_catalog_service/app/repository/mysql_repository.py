@@ -16,8 +16,6 @@ class MySQLProductRepository(ProductRepository):
     def __init__(self, db: Database | None = None):
         self._db = db or Database.instance()
 
-    # ---- writes ----
-
     def add(self, product: Product) -> None:
         params = {
             "id": product.id,
@@ -104,8 +102,6 @@ class MySQLProductRepository(ProductRepository):
             "UPDATE products SET status = 'DISCONTINUED', updated_at = UTC_TIMESTAMP() WHERE id = %s",
             (product_id,),
         )
-
-    # ---- reads ----
 
     def _hydrate(self, conn, row: dict) -> Product:
         cursor = conn.cursor(dictionary=True)

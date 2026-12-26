@@ -1,4 +1,4 @@
-"""Regression tests for audit H1 and item 3: rows as mysql-connector returns
+"""Rows as mysql-connector returns
 them (naive DATETIMEs, every schema column present) must map to entities."""
 from __future__ import annotations
 

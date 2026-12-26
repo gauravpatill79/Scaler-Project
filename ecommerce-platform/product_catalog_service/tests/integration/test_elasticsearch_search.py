@@ -1,4 +1,4 @@
-"""Search against a real Elasticsearch (audit item 22): the explicit mapping
+"""Search against a real Elasticsearch: the explicit mapping
 makes the status and category filters match, and fuzzy matching corrects
 typos. Uses a throwaway index (ELASTICSEARCH_URL, default localhost:9200)."""
 from __future__ import annotations

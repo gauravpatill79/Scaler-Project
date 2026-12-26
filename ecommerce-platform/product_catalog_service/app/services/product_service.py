@@ -30,8 +30,8 @@ class ProductService:
         self._indexer = indexer
         self._publisher = publisher
 
-    # ---- best-effort side effects: MySQL is already committed by the time
-    # these run, so a failure here is logged and swallowed, never raised ----
+    # MySQL is already committed when these run, so a failure is logged and
+    # not raised.
 
     def _safe_index(self, product: Product) -> None:
         try:

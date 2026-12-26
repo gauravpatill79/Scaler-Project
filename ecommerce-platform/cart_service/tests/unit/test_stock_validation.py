@@ -1,4 +1,4 @@
-"""Regression tests for audit item 2: add-to-cart validates the requested
+"""Add-to-cart validates the requested
 quantity against available stock, not only stock > 0. Stock reservation at
 order time remains the authoritative check; this rejects obviously
 unfulfillable requests early."""

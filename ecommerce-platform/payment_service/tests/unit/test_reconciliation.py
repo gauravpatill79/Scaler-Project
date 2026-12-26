@@ -1,4 +1,4 @@
-"""Audit item 10: a payment left PENDING by a crashed worker is settled."""
+"""A payment left PENDING by a crashed worker is settled."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

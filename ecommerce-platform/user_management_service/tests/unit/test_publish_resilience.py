@@ -1,4 +1,4 @@
-"""Regression tests for audit item 4: a Kafka outage after the database
+"""A Kafka outage after the database
 write must not fail the request."""
 from __future__ import annotations
 

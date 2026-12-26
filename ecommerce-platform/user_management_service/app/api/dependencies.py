@@ -76,7 +76,7 @@ def get_event_publisher() -> EventPublisher:
 
 @lru_cache
 def get_auth_providers() -> list[AuthProvider]:
-    # Facebook and Apple are not offered (decision 6); their AuthProviderType
+    # Facebook and Apple are not offered; their AuthProviderType
     # values have no provider, so such logins are rejected as invalid.
     return [
         EmailPasswordAuthProvider(get_user_repository(), get_password_hasher()),

@@ -1,4 +1,4 @@
-"""Regression tests for audit item 5 and the SKU upsert race."""
+"""Product writes do not overwrite concurrent changes or other products."""
 from __future__ import annotations
 
 from decimal import Decimal

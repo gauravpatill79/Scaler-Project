@@ -1,5 +1,5 @@
-"""Decision 5 (paid orders move to PROCESSING automatically) and audit item
-6 (unpaid orders expire, releasing stock and blocking late charges)."""
+"""Paid orders move to PROCESSING automatically. Unpaid orders expire, which
+releases stock and blocks late charges."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
