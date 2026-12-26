@@ -30,12 +30,12 @@ tests/             unit/, contract/, integration/ (marked `integration`)
 
 PENDING_PAYMENT → PAID → PROCESSING → SHIPPED → DELIVERED. CANCELLED is reachable from PENDING_PAYMENT, PAID and PROCESSING; PAYMENT_FAILED only from PENDING_PAYMENT.
 
-- **Automatic processing.** A paid order moves to PROCESSING on its own (`ORDER_AUTO_PROCESSING`).
-- **Conditional writes.** Every transition is a conditional update on the status that was read, with the history row written in the same transaction.
+- Automatic processing: A paid order moves to PROCESSING on its own (`ORDER_AUTO_PROCESSING`).
+- Conditional writes: Every transition is a conditional update on the status that was read, with the history row written in the same transaction.
 
 ## Events
 
-**Published:**
+Published:
 - `order.created`, with items, total and payment method
 - `order.paid`
 - `order.processing`
@@ -44,24 +44,24 @@ PENDING_PAYMENT → PAID → PROCESSING → SHIPPED → DELIVERED. CANCELLED is 
 - `order.cancelled`
 - `order.payment_failed`
 
-**Consumed by the worker:**
+Consumed by the worker:
 - `payment.completed`, `payment.failed`
 - `stock.reservation_failed`, which cancels the order
 
-**Worker job:** cancels PENDING_PAYMENT orders older than `ORDER_PAYMENT_TIMEOUT_MINUTES`.
+Worker job: cancels PENDING_PAYMENT orders older than `ORDER_PAYMENT_TIMEOUT_MINUTES`.
 
-## Behaviour worth knowing
+## Behaviour
 
-- **Checkout steps.** Checkout re-reads every item from the catalog (price, status, stock), saves the order, empties the cart, then publishes `order.created`. Stock and payment happen asynchronously.
-- **Idempotency.** `Idempotency-Key` is unique per user, so a double submit returns the order already placed.
+- Checkout steps: Checkout re-reads every item from the catalog (price, status, stock), saves the order, empties the cart, then publishes `order.created`. Stock and payment happen asynchronously.
+- Idempotency: `Idempotency-Key` is unique per user, so a double submit returns the order already placed.
 
 ## Patterns
 
-- **State:** `order_state.py`.
-- **Adapter:** the Cart and Catalog clients.
-- **Aggregate root:** `Order`.
-- **Repository.**
-- **Observer:** Kafka.
+- State: `order_state.py`.
+- Adapter: the Cart and Catalog clients.
+- Aggregate root: `Order`.
+- Repository: interfaces in `repository/interfaces.py`.
+- Observer: Kafka.
 
 ## Configuration
 

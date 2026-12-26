@@ -26,10 +26,10 @@ docker compose up --build -d --wait
 .\scripts\test.ps1 -Suite all     # unit, contract, integration and smoke tests
 ```
 
-- **Gateway:** http://localhost:8000. Only the gateway is published; `docker-compose.debug.yml` also publishes each service.
-- **Development admin:** `admin@example.com` / `admin-dev-password-change-me`. Services refuse default secrets outside `ENVIRONMENT=development`.
-- **Emails:** written to the `notification-consumer` log (`docker compose logs notification-consumer`).
-- **Stopping:** `docker compose down` stops the stack and keeps the data. `docker compose down -v` deletes the volumes.
+- Gateway: http://localhost:8000. Only the gateway is published; `docker-compose.debug.yml` also publishes each service.
+- Development admin: `admin@example.com` / `admin-dev-password-change-me`. Services refuse default secrets outside `ENVIRONMENT=development`.
+- Emails: written to the `notification-consumer` log (`docker compose logs notification-consumer`).
+- Stopping: `docker compose down` stops the stack and keeps the data. `docker compose down -v` deletes the volumes.
 
 ## Repository layout
 
@@ -39,7 +39,7 @@ contracts/events/               one JSON fixture per Kafka topic (the cross-serv
 gateway/kong/                   declarative Kong configuration
 infra/                          Kafka topic creation, MySQL migration runner
 scripts/                        test runner, smoke test, doc generators
-docs/                           architecture, audit, traceability, events, OpenAPI, status
+docs/                           architecture, traceability, events, OpenAPI
 ```
 
 ## Documentation
@@ -48,5 +48,10 @@ docs/                           architecture, audit, traceability, events, OpenA
 - [docs/PRD_TRACEABILITY.md](docs/PRD_TRACEABILITY.md): every PRD item mapped to endpoints and tests.
 - [docs/EVENTS.md](docs/EVENTS.md): the event catalog, generated from `contracts/events/`.
 - [docs/openapi/](docs/openapi/): the OpenAPI document of each service, generated.
-- [docs/STATUS.md](docs/STATUS.md): current state, test results, open items.
-- [docs/AUDIT.md](docs/AUDIT.md): the audit and how each finding was resolved.
+- [report/Applied_Software_Project_Report.docx](report/Applied_Software_Project_Report.docx): the project report.
+
+## Limits
+
+Payments go to simulated gateways. The system has only been run with Docker Compose on one machine; there is no load balancer, and the AWS set-up in the report has not been deployed. Google sign-in was tested with a substitute for Google's response, and Amazon SES has not been used. An access token stays valid for up to 30 minutes after signing out. Messages in a dead-letter topic have to be replayed by hand.
+
+`python scripts/benchmark.py` times the main read paths with and without their index, search engine or cache. The cart cache made little difference in those measurements.

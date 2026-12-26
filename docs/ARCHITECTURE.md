@@ -42,14 +42,14 @@ flowchart LR
 
 ### Cross-cutting rules
 
-- **Database first, events second.** The database commit decides whether a request succeeded. Kafka publishes and Elasticsearch indexing afterwards are best-effort and logged, so a broker or search outage never fails a committed request.
-- **Conditional writes.** Status changes go through conditional writes (orders, payments, sessions, reset tokens, carts) or atomic single statements (stock). A whole-row save of stale data is never used where concurrent changes are possible.
-- **At-least-once consumption.**
+- Database first, events second: The database commit decides whether a request succeeded. Kafka publishes and Elasticsearch indexing afterwards are best-effort and logged, so a broker or search outage never fails a committed request.
+- Conditional writes: Status changes go through conditional writes (orders, payments, sessions, reset tokens, carts) or atomic single statements (stock). A whole-row save of stale data is never used where concurrent changes are possible.
+- At-least-once consumption:
   - Offsets are committed after handling.
   - A message that keeps failing goes to `dlq.<consumer group>` after 3 attempts.
   - Every handler is idempotent per entity, through unique keys or holds.
-- **Identity checked twice.** The gateway checks the JWT, and every service verifies it again. Order-to-Cart calls use a 60-second internal service token signed with a separate secret, and those routes are not exposed by the gateway.
-- **Schema migrations.** Each MySQL service owns versioned SQL migrations in `migrations/`, applied by `infra/mysql/migrate.py`, which runs as a compose job before the services start.
+- Identity checked twice: The gateway checks the JWT, and every service verifies it again. Order-to-Cart calls use a 60-second internal service token signed with a separate secret, and those routes are not exposed by the gateway.
+- Schema migrations: Each MySQL service owns versioned SQL migrations in `migrations/`, applied by `infra/mysql/migrate.py`, which runs as a compose job before the services start.
 
 Each service follows the same layers:
 - `domain/`: entities, enums and exceptions, with no framework imports.
@@ -536,7 +536,7 @@ sequenceDiagram
     K->>P: order.cancelled
     P->>P: record cancellation first
     alt no payment yet
-        P->>P: nothing to do; a later charge is refused
+        P->>P: no action needed, a later charge is refused
     else payment PENDING (charge in flight)
         P->>P: charging worker re-checks after the charge and refunds itself
     else payment SUCCESS

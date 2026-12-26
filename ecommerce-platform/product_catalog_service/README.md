@@ -30,7 +30,7 @@ tests/             unit/, contract/, integration/ (marked `integration`)
 
 ## Events
 
-**Published:**
+Published:
 - `product.created`
 - `product.updated`
 - `product.price_changed`
@@ -38,27 +38,27 @@ tests/             unit/, contract/, integration/ (marked `integration`)
 - `product.discontinued`
 - `stock.reservation_failed`
 
-**Consumed by the stock worker:**
+Consumed by the stock worker:
 - `order.created`: reserves every item or none.
 - `order.cancelled`, `order.payment_failed`: release the held stock.
 
-## Behaviour worth knowing
+## Behaviour
 
-- **Atomic stock and price changes.** Stock, price, publish and discontinue are single conditional SQL statements. A whole-row save of a product read earlier would overwrite a concurrent reservation.
-- **Reservation.**
+- Atomic stock and price changes: Stock, price, publish and discontinue are single conditional SQL statements. A whole-row save of a product read earlier would overwrite a concurrent reservation.
+- Reservation:
   - One conditional `UPDATE ... WHERE status = 'ACTIVE' AND stock_quantity >= q` per product, in ascending product-id order, so multi-item orders cannot deadlock each other.
   - A per-order row in `stock_order_holds` (RESERVED, RELEASED or FAILED) makes redelivery a no-op.
   - A release that arrives before its reservation leaves a RELEASED tombstone, so the late reservation is skipped.
-- **Search index.** The `products` index is created at startup with an explicit mapping: `keyword` for exact filters, `text` for name and description, and a dynamic template for specification values. Indexing after a database commit is best-effort.
-- **Connection pool.** The pool uses `FOUND_ROWS`, so an update that rewrites the current value is not mistaken for "not found".
+- Search index: The `products` index is created at startup with an explicit mapping: `keyword` for exact filters, `text` for name and description, and a dynamic template for specification values. Indexing after a database commit is best-effort.
+- Connection pool: The pool uses `FOUND_ROWS`, so an update that rewrites the current value is not mistaken for "not found".
 
 ## Patterns
 
-- **Builder:** `ProductBuilder`.
-- **Adapter:** Elasticsearch.
-- **Repository.**
-- **Composite read:** the category tree.
-- **Observer:** Kafka.
+- Builder: `ProductBuilder`.
+- Adapter: Elasticsearch.
+- Repository: interfaces in `repository/interfaces.py`.
+- Composite read: the category tree.
+- Observer: Kafka.
 
 ## Configuration
 

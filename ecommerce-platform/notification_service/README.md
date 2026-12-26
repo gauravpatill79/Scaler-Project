@@ -25,7 +25,7 @@ tests/             unit/, contract/, integration/ (marked `integration`)
 
 ## Events
 
-**Consumed:**
+Consumed:
 - `user.registered`
 - `user.password_reset_requested`
 - `user.password_reset_completed`
@@ -39,24 +39,24 @@ tests/             unit/, contract/, integration/ (marked `integration`)
 
 Each topic maps to one rule (template, recipient source, context builder) in `services/notification_rules.py`.
 
-**Published:** none.
+Published: none.
 
-**Worker job:** retries parked events and drops those older than `PARKED_EVENT_TTL_HOURS`.
+Worker job: retries parked events and drops those older than `PARKED_EVENT_TTL_HOURS`.
 
-## Behaviour worth knowing
+## Behaviour
 
-- **Recipients.** Recipients come from local projections: `user.registered` records the user's email and `order.created` records the order's user.
-- **Parked events.** An event whose recipient is not known yet is parked in `parked_events` with the contact it waits for, then processed when that contact arrives.
-- **Deduplication.** Each event gets a key from its topic, entity id and timestamp, so a redelivery never sends twice.
-- **Failed sends.** These are recorded on the row and retried on request.
-- **Password-reset privacy.** The reset email body is redacted in the database after sending. The development console backend does write the link to the worker log (audit item 14).
+- Recipients: Recipients come from local projections: `user.registered` records the user's email and `order.created` records the order's user.
+- Parked events: An event whose recipient is not known yet is parked in `parked_events` with the contact it waits for, then processed when that contact arrives.
+- Deduplication: Each event gets a key from its topic, entity id and timestamp, so a redelivery never sends twice.
+- Failed sends: These are recorded on the row and retried on request.
+- Password-reset privacy: The reset email body is redacted in the database after sending. The development console backend does write the link to the worker log.
 
 ## Patterns
 
-- **Rule table:** the Open/Closed principle for new notifications.
-- **Adapter:** the email senders.
-- **Repository.**
-- **Observer:** Kafka.
+- Rule table: the Open/Closed principle for new notifications.
+- Adapter: the email senders.
+- Repository: interfaces in `repository/interfaces.py`.
+- Observer: Kafka.
 
 ## Configuration
 

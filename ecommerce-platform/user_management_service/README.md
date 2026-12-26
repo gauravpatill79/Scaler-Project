@@ -31,7 +31,7 @@ tests/             unit/, contract/, integration/ (marked `integration`)
 
 ## Events
 
-**Published:**
+Published:
 - `user.registered`
 - `user.profile_updated`
 - `user.logged_in`
@@ -40,26 +40,26 @@ tests/             unit/, contract/, integration/ (marked `integration`)
 
 Publishing is best-effort after the database commit. Payloads are in [docs/EVENTS.md](../../docs/EVENTS.md).
 
-## Behaviour worth knowing
+## Behaviour
 
-- **Tokens.** Access tokens are HS256 JWTs (30 minutes) with the claims `iss` (`ecommerce-user-management`, which the gateway uses to pick the credential), `sub`, `email`, `status` and `role`. Refresh tokens are opaque; only their SHA-256 is stored, in `user_sessions`.
-- **Lockout.** Five failed sign-ins lock the account for `LOGIN_LOCKOUT_MINUTES`. The counter is updated in SQL, so concurrent guesses are all counted.
-- **Google sign-in.**
+- Tokens: Access tokens are HS256 JWTs (30 minutes) with the claims `iss` (`ecommerce-user-management`, which the gateway uses to pick the credential), `sub`, `email`, `status` and `role`. Refresh tokens are opaque; only their SHA-256 is stored, in `user_sessions`.
+- Lockout: Five failed sign-ins lock the account for `LOGIN_LOCKOUT_MINUTES`. The counter is updated in SQL, so concurrent guesses are all counted.
+- Google sign-in:
   - Tokens are verified with `google-auth` against `GOOGLE_CLIENT_ID`.
   - The first sign-in creates the account and profile and publishes `user.registered`.
   - A Google identity links to an existing account only when Google reports the email verified.
   - Without `GOOGLE_CLIENT_ID`, Google sign-in returns 503.
-- **Admin bootstrap.** The first admin comes from `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD`, created only if absent and never by promoting an existing account.
-- **Duplicate emails.** Registration is a plain INSERT, so a duplicate email can never modify an existing account.
+- Admin bootstrap: The first admin comes from `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD`, created only if absent and never by promoting an existing account.
+- Duplicate emails: Registration is a plain INSERT, so a duplicate email can never modify an existing account.
 
 ## Patterns
 
-- **Strategy:** `AuthProvider` (email/password, social).
-- **Factory:** `UserFactory`.
-- **Repository:** interfaces in `repository/interfaces.py`.
-- **Singleton:** the connection pool.
-- **Adapter:** `GoogleIdTokenVerifier`.
-- **Observer:** Kafka events.
+- Strategy: `AuthProvider` (email/password, social).
+- Factory: `UserFactory`.
+- Repository: interfaces in `repository/interfaces.py`.
+- Singleton: the connection pool.
+- Adapter: `GoogleIdTokenVerifier`.
+- Observer: Kafka events.
 
 ## Configuration
 

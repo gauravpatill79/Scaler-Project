@@ -388,7 +388,7 @@ The password was changed with a reset link; all sessions were revoked.
 
 ## user.password_reset_requested
 
-Carries the raw single-use reset token so Notification can email the link. Restrict read access to this topic (audit item 14).
+Carries the raw single-use reset token so Notification can email the link. Restrict read access to this topic.
 
 ```json
 {

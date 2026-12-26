@@ -23,7 +23,7 @@ All requirements are implemented; there is a caveat on 5.1. Run `.\scripts\test.
 | 4.1 | Order confirmation | Implemented |
 | 4.2 | Order history | Implemented |
 | 4.3 | Order tracking | Implemented (current status and tracking number) |
-| 5.1 | Multiple payment options | Implemented with simulated gateways (no real PSP, decision 3) |
+| 5.1 | Multiple payment options | Implemented with simulated gateways (no real provider) |
 | 5.2 | Secure transactions | Implemented |
 | 5.3 | Payment receipt | Implemented |
 | 6.1 | Secure authentication | Implemented |
@@ -46,7 +46,7 @@ All requirements are implemented; there is a caveat on 5.1. Run `.\scripts\test.
 |---|---|---|---|
 | 2.1 Browse by category | `GET /api/v1/categories/tree`, `GET /api/v1/categories/{id}/products` | `CategoryService.get_tree`, `ProductService.list_by_category` | `unit/test_authorization.py` (public reads); smoke "browsing is public" |
 | 2.2 Product details | `GET /api/v1/products/{id}` (images, description, specifications, price, stock) | `ProductService.get_product`, `ProductBuilder` | smoke "product is ACTIVE with stock 5" |
-| 2.3 Search | `GET /api/v1/search?q=&category_id=` | `ElasticsearchProductSearchAdapter` (fuzzy `multi_match`; `products` index created with an explicit mapping so the exact-value filters match) | smoke "search finds it with a typo and category filter (Elasticsearch)"; the mapping was verified against Elasticsearch 8.15 (audit item 22) |
+| 2.3 Search | `GET /api/v1/search?q=&category_id=` | `ElasticsearchProductSearchAdapter` (fuzzy `multi_match`; `products` index created with an explicit mapping so the exact-value filters match) | smoke "search finds it with a typo and category filter (Elasticsearch)"; the mapping was verified against Elasticsearch 8.15 |
 
 Catalog administration (admin only): `POST /api/v1/products`, `PATCH .../price`, `PATCH .../stock`, `POST .../publish`, `POST .../discontinue`, `POST /api/v1/categories`. Tests: `unit/test_product_writes.py`, `unit/test_authorization.py`, integration `test_mysql_stock.py`.
 
@@ -83,6 +83,6 @@ Catalog administration (admin only): `POST /api/v1/products`, `PATCH .../price`,
 
 ## Known limits
 
-- **Access tokens are not revoked server-side.** An access token stays valid until it expires, up to 30 minutes after logout or a password reset. Refresh tokens are revoked immediately.
-- **The reset token is visible in development.** It travels in the `user.password_reset_requested` event, and in development the console email backend writes the link to the worker log.
-- **Only Google sign-in is available.** Facebook and Apple are not offered (decision 6).
+- Access tokens are not revoked server-side: An access token stays valid until it expires, up to 30 minutes after logout or a password reset. Refresh tokens are revoked immediately.
+- The reset token is visible in development: It travels in the `user.password_reset_requested` event, and in development the console email backend writes the link to the worker log.
+- Only Google sign-in is available: Facebook and Apple are not offered.

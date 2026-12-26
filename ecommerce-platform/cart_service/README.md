@@ -28,31 +28,31 @@ tests/             unit/, contract/, integration/ (marked `integration`)
 
 ## Events
 
-**Published:**
+Published:
 - `cart.item_added`
 - `cart.item_removed`
 - `cart.item_quantity_updated`
 - `cart.cleared`
 - `cart.checked_out`
 
-**Consumed by the worker:**
+Consumed by the worker:
 - `product.price_changed`: line prices follow the catalog.
 - `product.discontinued` and `product.stock_changed`: lines are flagged with `unavailable_reason`.
 
-## Behaviour worth knowing
+## Behaviour
 
-- **Optimistic concurrency.** Every document has a `version`; a save matches the version that was read, and a conflicting change is applied again to fresh data. A concurrent first write for the same user fails on the unique `user_id` index.
-- **Checkout.** Checkout empties the cart, so items are never ordered twice. The next add reopens it as ACTIVE.
-- **Abandoned carts.** The worker marks ACTIVE, non-empty carts untouched for `CART_ABANDON_AFTER_DAYS` as ABANDONED; they reopen with their items on the next add.
-- **Cache failures.** Cache errors never fail a request; MongoDB is authoritative.
+- Optimistic concurrency: Every document has a `version`; a save matches the version that was read, and a conflicting change is applied again to fresh data. A concurrent first write for the same user fails on the unique `user_id` index.
+- Checkout: Checkout empties the cart, so items are never ordered twice. The next add reopens it as ACTIVE.
+- Abandoned carts: The worker marks ACTIVE, non-empty carts untouched for `CART_ABANDON_AFTER_DAYS` as ABANDONED; they reopen with their items on the next add.
+- Cache failures: Cache errors never fail a request; MongoDB is authoritative.
 
 ## Patterns
 
-- **Aggregate root:** `Cart`.
-- **Cache-aside:** Redis.
-- **Adapter:** the catalog client.
-- **Repository.**
-- **Observer:** Kafka.
+- Aggregate root: `Cart`.
+- Cache-aside: Redis.
+- Adapter: the catalog client.
+- Repository: interfaces in `repository/interfaces.py`.
+- Observer: Kafka.
 
 ## Configuration
 
