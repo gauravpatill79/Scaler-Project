@@ -2,15 +2,15 @@ from __future__ import annotations
 
 from app.domain.enums import AuthProviderType, UserEventType
 from app.domain.exceptions import InvalidCredentialsError
-from app.infrastructure.messaging.event_publisher import EventPublisher, UserEvent
-from app.infrastructure.security.token_service import TokenService
+from app.infrastructure.messaging.event_publisher import EventPublisher, UserEvent, publish_safely
 from app.services.auth_providers import AuthProvider
+from app.services.session_service import SessionService, TokenPair
 
 
 class AuthService:
-    def __init__(self, providers: list[AuthProvider], token_service: TokenService, publisher: EventPublisher):
+    def __init__(self, providers: list[AuthProvider], session_service: SessionService, publisher: EventPublisher):
         self._providers = providers
-        self._tokens = token_service
+        self._sessions = session_service
         self._publisher = publisher
 
     def _resolve_provider(self, provider_type: AuthProviderType) -> AuthProvider:
@@ -19,15 +19,22 @@ class AuthService:
                 return provider
         raise InvalidCredentialsError()
 
-    def login(self, provider_type: AuthProviderType, credentials: dict) -> str:
+    def login(
+        self,
+        provider_type: AuthProviderType,
+        credentials: dict,
+        user_agent: str | None = None,
+        ip_address: str | None = None,
+    ) -> TokenPair:
         provider = self._resolve_provider(provider_type)
         user = provider.authenticate(credentials)
         user.ensure_active()
 
-        access_token = self._tokens.issue_access_token(user)
+        pair = self._sessions.start(user, user_agent, ip_address)
 
-        self._publisher.publish(
+        publish_safely(
+            self._publisher,
             UserEventType.USER_LOGGED_IN.value,
             UserEvent(event_type=UserEventType.USER_LOGGED_IN, user_id=user.id, payload={}),
         )
-        return access_token
+        return pair

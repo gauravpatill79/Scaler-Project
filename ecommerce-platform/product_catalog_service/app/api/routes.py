@@ -13,6 +13,7 @@ from app.api.schemas import (
     SearchResultResponse,
     UpdatePriceRequest,
 )
+from app.api.security import require_admin
 from app.domain.exceptions import DomainError
 from app.domain.models import Product
 from app.services.category_service import CategoryService
@@ -39,7 +40,7 @@ def _to_response(product: Product) -> ProductResponse:
     )
 
 
-@router.post("/products", response_model=ProductResponse, status_code=201)
+@router.post("/products", response_model=ProductResponse, status_code=201, dependencies=[Depends(require_admin)])
 def create_product(req: CreateProductRequest, service: ProductService = Depends(get_product_service)):
     try:
         product = service.create_product(
@@ -74,7 +75,7 @@ def list_products_by_category(
     return [_to_response(p) for p in service.list_by_category(category_id, limit, offset)]
 
 
-@router.patch("/products/{product_id}/price", response_model=ProductResponse)
+@router.patch("/products/{product_id}/price", response_model=ProductResponse, dependencies=[Depends(require_admin)])
 def update_price(product_id: str, req: UpdatePriceRequest, service: ProductService = Depends(get_product_service)):
     try:
         return _to_response(service.update_price(product_id, req.price))
@@ -82,7 +83,7 @@ def update_price(product_id: str, req: UpdatePriceRequest, service: ProductServi
         raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
 
 
-@router.patch("/products/{product_id}/stock", response_model=ProductResponse)
+@router.patch("/products/{product_id}/stock", response_model=ProductResponse, dependencies=[Depends(require_admin)])
 def adjust_stock(product_id: str, req: AdjustStockRequest, service: ProductService = Depends(get_product_service)):
     try:
         return _to_response(service.adjust_stock(product_id, req.delta))
@@ -90,7 +91,7 @@ def adjust_stock(product_id: str, req: AdjustStockRequest, service: ProductServi
         raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
 
 
-@router.post("/products/{product_id}/publish", response_model=ProductResponse)
+@router.post("/products/{product_id}/publish", response_model=ProductResponse, dependencies=[Depends(require_admin)])
 def publish_product(product_id: str, service: ProductService = Depends(get_product_service)):
     try:
         return _to_response(service.publish_product(product_id))
@@ -98,7 +99,17 @@ def publish_product(product_id: str, service: ProductService = Depends(get_produ
         raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
 
 
-@router.post("/categories", response_model=CategoryResponse, status_code=201)
+@router.post(
+    "/products/{product_id}/discontinue", response_model=ProductResponse, dependencies=[Depends(require_admin)]
+)
+def discontinue_product(product_id: str, service: ProductService = Depends(get_product_service)):
+    try:
+        return _to_response(service.discontinue_product(product_id))
+    except DomainError as exc:
+        raise HTTPException(status_code=exc.http_status, detail=str(exc)) from exc
+
+
+@router.post("/categories", response_model=CategoryResponse, status_code=201, dependencies=[Depends(require_admin)])
 def create_category(req: CreateCategoryRequest, service: CategoryService = Depends(get_category_service)):
     try:
         category = service.create_category(req.name, req.parent_id)

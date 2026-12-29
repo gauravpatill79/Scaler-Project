@@ -1,0 +1,19 @@
+{
+  "topic": "order.cancelled",
+  "publisher": "order_service",
+  "consumers": [
+    "payment_service",
+    "product_catalog_service",
+    "notification_service"
+  ],
+  "key": "order_id",
+  "description": "Cancelled by the customer, an admin, stock reservation failure, or payment timeout. Payment refunds or refuses the charge; Catalog releases stock.",
+  "optional_payload_fields": [],
+  "free_form_payload": false,
+  "example": {
+    "event_type": "order.cancelled",
+    "order_id": "9f406182-4d5e-4f60-b123-3d4e5f607182",
+    "payload": {},
+    "occurred_at": "2026-12-21T10:15:30.123456+00:00"
+  }
+}

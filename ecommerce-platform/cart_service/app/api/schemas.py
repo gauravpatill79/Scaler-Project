@@ -21,6 +21,8 @@ class CartItemResponse(BaseModel):
     price_snapshot: Decimal
     quantity: int
     line_total: Decimal
+    available: bool
+    unavailable_reason: str | None
 
 
 class CartResponse(BaseModel):

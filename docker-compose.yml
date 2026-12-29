@@ -1,0 +1,329 @@
+name: ecommerce
+
+x-service-env: &service-env
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+  DB_HOST: mysql
+  DB_PORT: "3306"
+  DB_USER: root
+  DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+  JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+  INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:-internal-dev-secret-change-me}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
+
+x-http-healthcheck: &http-healthcheck
+  test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:' + __import__('os').environ['PORT'] + '/ready', timeout=3).status == 200 else 1)"]
+  interval: 10s
+  timeout: 5s
+  retries: 12
+  start_period: 15s
+
+x-worker-healthcheck: &worker-healthcheck
+  test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/heartbeat') < 30 else 1)"]
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 20s
+
+x-infra-ready: &infra-ready
+  migrate:
+    condition: service_completed_successfully
+  kafka-init:
+    condition: service_completed_successfully
+
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+    # Every service pool opens its connections at start-up: 5 APIs x 20 plus
+    # 4 workers x 4, and integration tests, exceed the default of 151.
+    command: ["--default-time-zone=+00:00", "--max-connections=300"]
+    ports: ["127.0.0.1:3306:3306"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  migrate:
+    build: ./infra/mysql
+    environment:
+      DB_HOST: mysql
+      DB_USER: root
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+    volumes:
+      - ./ecommerce-platform:/ecommerce-platform:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+
+  kafka:
+    image: apache/kafka:4.3.2
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      # PLAINTEXT is the in-network listener for containers; EXTERNAL is
+      # advertised as 127.0.0.1 because the port is bound to IPv4 only; with
+      # localhost, host clients lose about 2 s per connection trying IPv6.
+      KAFKA_LISTENERS: PLAINTEXT://:19092,CONTROLLER://:9093,EXTERNAL://:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,EXTERNAL://127.0.0.1:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # The image defaults to /tmp, which is lost with the container.
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    ports: ["127.0.0.1:9092:9092"]
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 15s
+
+  kafka-init:
+    image: apache/kafka:4.3.2
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/scripts/create-topics.sh"]
+    volumes:
+      - ./infra/kafka/create-topics.sh:/scripts/create-topics.sh:ro
+    restart: "no"
+
+  elasticsearch:
+    image: elasticsearch:8.15.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports: ["127.0.0.1:9200:9200"]
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s' > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+
+  mongodb:
+    image: mongo:7
+    ports: ["127.0.0.1:27017:27017"]
+    volumes:
+      - mongo-data:/data/db
+      - ./ecommerce-platform/cart_service/app/infrastructure/db/mongo_init.js:/docker-entrypoint-initdb.d/01-cart.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  redis:
+    image: redis:7.2-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # The only service port published to the host. docker-compose.debug.yml
+  # publishes the individual services for debugging.
+  gateway:
+    image: kong:3.9.5
+    entrypoint: ["/bin/sh", "/kong/entrypoint.sh"]
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /tmp/kong.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: "off"
+      KONG_STATUS_LISTEN: 0.0.0.0:8100
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+    volumes:
+      - ./gateway/kong/kong.yml:/kong/kong.template.yml:ro
+      - ./gateway/kong/entrypoint.sh:/kong/entrypoint.sh:ro
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    depends_on:
+      user-management-service: {condition: service_healthy}
+      product-catalog-service: {condition: service_healthy}
+      cart-service: {condition: service_healthy}
+      order-service: {condition: service_healthy}
+      payment-service: {condition: service_healthy}
+      notification-service: {condition: service_healthy}
+
+  user-management-service:
+    build: ./ecommerce-platform/user_management_service
+    environment:
+      <<: *service-env
+      PORT: "8001"
+      DB_NAME: user_management_db
+      # Development administrator; check_admin_bootstrap refuses this
+      # password when ENVIRONMENT is not development.
+      ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:-admin@example.com}
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-admin-dev-password-change-me}
+      # Google Sign-In OAuth client id; sign-in with Google returns 503 when unset.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    depends_on: *infra-ready
+    healthcheck: *http-healthcheck
+
+  product-catalog-service:
+    build: ./ecommerce-platform/product_catalog_service
+    environment:
+      <<: *service-env
+      PORT: "8002"
+      DB_NAME: product_catalog_db
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+    depends_on:
+      <<: *infra-ready
+      elasticsearch:
+        condition: service_healthy
+    healthcheck: *http-healthcheck
+
+  product-catalog-consumer:
+    restart: unless-stopped
+    build: ./ecommerce-platform/product_catalog_service
+    command: ["python", "-m", "app.consumer"]
+    environment:
+      <<: *service-env
+      DB_NAME: product_catalog_db
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
+      DB_POOL_SIZE: "4"
+    depends_on:
+      <<: *infra-ready
+      elasticsearch:
+        condition: service_healthy
+    healthcheck: *worker-healthcheck
+
+  cart-service:
+    build: ./ecommerce-platform/cart_service
+    environment: &cart-env
+      <<: *service-env
+      PORT: "8003"
+      MONGO_URI: mongodb://mongodb:27017
+      MONGO_DB_NAME: cart_service_db
+      REDIS_HOST: redis
+      PRODUCT_CATALOG_SERVICE_URL: http://product-catalog-service:8002
+      CART_ABANDON_AFTER_DAYS: ${CART_ABANDON_AFTER_DAYS:-7}
+      CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *http-healthcheck
+
+  cart-consumer:
+    restart: unless-stopped
+    build: ./ecommerce-platform/cart_service
+    command: ["python", "-m", "app.consumer"]
+    environment: *cart-env
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *worker-healthcheck
+
+  order-service:
+    build: ./ecommerce-platform/order_service
+    environment: &order-env
+      <<: *service-env
+      PORT: "8004"
+      DB_NAME: order_service_db
+      CART_SERVICE_URL: http://cart-service:8003
+      PRODUCT_CATALOG_SERVICE_URL: http://product-catalog-service:8002
+      ORDER_AUTO_PROCESSING: ${ORDER_AUTO_PROCESSING:-true}
+      ORDER_PAYMENT_TIMEOUT_MINUTES: ${ORDER_PAYMENT_TIMEOUT_MINUTES:-30}
+      CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
+    depends_on: *infra-ready
+    healthcheck: *http-healthcheck
+
+  order-consumer:
+    restart: unless-stopped
+    build: ./ecommerce-platform/order_service
+    command: ["python", "-m", "app.consumer"]
+    environment:
+      <<: *order-env
+      DB_POOL_SIZE: "4"
+    depends_on: *infra-ready
+    healthcheck: *worker-healthcheck
+
+  payment-service:
+    build: ./ecommerce-platform/payment_service
+    environment: &payment-env
+      <<: *service-env
+      PORT: "8005"
+      DB_NAME: payment_service_db
+      # Simulator test mode (development only): orders totalling these
+      # amounts are declined, so the payment-failure path is testable.
+      PAYMENT_SIMULATOR_DECLINE_AMOUNTS: ${PAYMENT_SIMULATOR_DECLINE_AMOUNTS:-666.00}
+      PAYMENT_SIMULATOR_LATENCY_MS: ${PAYMENT_SIMULATOR_LATENCY_MS:-0}
+      PAYMENT_RECONCILE_AFTER_MINUTES: ${PAYMENT_RECONCILE_AFTER_MINUTES:-10}
+      CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
+    depends_on: *infra-ready
+    healthcheck: *http-healthcheck
+
+  payment-consumer:
+    restart: unless-stopped
+    build: ./ecommerce-platform/payment_service
+    command: ["python", "-m", "app.consumer"]
+    environment:
+      <<: *payment-env
+      DB_POOL_SIZE: "4"
+    depends_on: *infra-ready
+    healthcheck: *worker-healthcheck
+
+  notification-service:
+    build: ./ecommerce-platform/notification_service
+    environment: &notification-env
+      <<: *service-env
+      PORT: "8006"
+      DB_NAME: notification_service_db
+      EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-no-reply@example.com}
+      PARKED_EVENT_TTL_HOURS: ${PARKED_EVENT_TTL_HOURS:-72}
+      CONSUMER_HEARTBEAT_FILE: /tmp/heartbeat
+    depends_on: *infra-ready
+    healthcheck: *http-healthcheck
+
+  notification-consumer:
+    restart: unless-stopped
+    build: ./ecommerce-platform/notification_service
+    command: ["python", "-m", "app.consumer"]
+    environment:
+      <<: *notification-env
+      DB_POOL_SIZE: "4"
+    depends_on: *infra-ready
+    healthcheck: *worker-healthcheck
+
+volumes:
+  mysql-data:
+  kafka-data:
+  es-data:
+  mongo-data:

@@ -9,11 +9,16 @@ from app.infrastructure.search.elasticsearch_adapter import (
     ProductSearchPort,
     SearchIndexer,
 )
-from app.repository.interfaces import CategoryRepository, ProductRepository
-from app.repository.mysql_repository import MySQLCategoryRepository, MySQLProductRepository
+from app.repository.interfaces import CategoryRepository, ProductRepository, StockReservationRepository
+from app.repository.mysql_repository import (
+    MySQLCategoryRepository,
+    MySQLProductRepository,
+    MySQLStockReservationRepository,
+)
 from app.services.category_service import CategoryService
 from app.services.product_service import ProductService
 from app.services.search_service import ProductSearchService
+from app.services.stock_reservation_service import StockReservationService
 
 
 @lru_cache
@@ -51,3 +56,14 @@ def get_category_service() -> CategoryService:
 
 def get_search_service() -> ProductSearchService:
     return ProductSearchService(get_search_port())
+
+
+@lru_cache
+def get_stock_reservation_repository() -> StockReservationRepository:
+    return MySQLStockReservationRepository()
+
+
+def get_stock_reservation_service() -> StockReservationService:
+    return StockReservationService(
+        get_stock_reservation_repository(), get_product_repository(), get_search_indexer(), get_event_publisher()
+    )

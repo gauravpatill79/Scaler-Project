@@ -1,0 +1,7 @@
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+pydantic==2.14.4
+confluent-kafka==2.16.2
+mysql-connector-python==26.10.0
+boto3==1.45.0
+PyJWT==2.15.1

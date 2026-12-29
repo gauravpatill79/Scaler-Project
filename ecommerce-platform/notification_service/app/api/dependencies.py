@@ -4,8 +4,12 @@ import os
 from functools import lru_cache
 
 from app.infrastructure.email.email_sender import ConsoleEmailSender, EmailSender, SesEmailSender
-from app.repository.interfaces import ContactRepository, NotificationRepository
-from app.repository.mysql_repository import MySQLContactRepository, MySQLNotificationRepository
+from app.repository.interfaces import ContactRepository, NotificationRepository, ParkedEventRepository
+from app.repository.mysql_repository import (
+    MySQLContactRepository,
+    MySQLNotificationRepository,
+    MySQLParkedEventRepository,
+)
 from app.services.notification_rules import NotificationSettings, build_rules
 from app.services.notification_service import NotificationService
 
@@ -18,6 +22,11 @@ def get_notification_repository() -> NotificationRepository:
 @lru_cache
 def get_contact_repository() -> ContactRepository:
     return MySQLContactRepository()
+
+
+@lru_cache
+def get_parked_event_repository() -> ParkedEventRepository:
+    return MySQLParkedEventRepository()
 
 
 @lru_cache
@@ -43,4 +52,5 @@ def get_notification_service() -> NotificationService:
         get_email_sender(),
         build_rules(),
         get_settings(),
+        get_parked_event_repository(),
     )

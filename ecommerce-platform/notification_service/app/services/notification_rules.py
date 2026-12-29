@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import timedelta
 from enum import Enum
 from typing import Callable
 from urllib.parse import quote
@@ -42,6 +43,7 @@ class NotificationSettings:
     store_name: str = "Ecommerce Platform"
     reset_url_base: str = "http://localhost:3000/reset-password"
     max_delivery_attempts: int = 3
+    parked_retention: timedelta = timedelta(hours=72)
 
     @classmethod
     def from_env(cls) -> "NotificationSettings":
@@ -49,6 +51,7 @@ class NotificationSettings:
             store_name=os.getenv("STORE_NAME", cls.store_name),
             reset_url_base=os.getenv("PASSWORD_RESET_URL_BASE", cls.reset_url_base),
             max_delivery_attempts=int(os.getenv("MAX_DELIVERY_ATTEMPTS", str(cls.max_delivery_attempts))),
+            parked_retention=timedelta(hours=int(os.getenv("PARKED_EVENT_TTL_HOURS", "72"))),
         )
 
 

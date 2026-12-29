@@ -39,7 +39,7 @@ class ShippedState(OrderState):
 
 class TerminalState(OrderState):
     """Shared by DELIVERED, CANCELLED, and PAYMENT_FAILED — none permit
-    further transitions in this LLD pass."""
+    further transitions."""
 
     def allowed_next_states(self) -> set[OrderStatus]:
         return set()

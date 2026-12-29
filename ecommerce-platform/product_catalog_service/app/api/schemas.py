@@ -6,8 +6,6 @@ from decimal import Decimal
 from pydantic import BaseModel, Field
 
 
-# ---- Requests ----
-
 class CreateProductRequest(BaseModel):
     sku: str
     name: str
@@ -30,8 +28,6 @@ class CreateCategoryRequest(BaseModel):
     name: str
     parent_id: str | None = None
 
-
-# ---- Responses ----
 
 class ProductImageResponse(BaseModel):
     url: str

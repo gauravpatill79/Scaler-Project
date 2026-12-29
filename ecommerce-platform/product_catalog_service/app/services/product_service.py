@@ -15,7 +15,7 @@ from decimal import Decimal
 
 from app.domain.builders import ProductBuilder
 from app.domain.enums import ProductEventType
-from app.domain.exceptions import DuplicateSkuError, ProductNotFoundError
+from app.domain.exceptions import DuplicateSkuError, InsufficientStockError, InvalidPriceError, ProductNotFoundError
 from app.domain.models import Product
 from app.infrastructure.messaging.event_publisher import EventPublisher, ProductEvent
 from app.infrastructure.search.elasticsearch_adapter import SearchIndexer
@@ -30,8 +30,8 @@ class ProductService:
         self._indexer = indexer
         self._publisher = publisher
 
-    # ---- best-effort side effects: MySQL is already committed by the time
-    # these run, so a failure here is logged and swallowed, never raised ----
+    # MySQL is already committed when these run, so a failure is logged and
+    # not raised.
 
     def _safe_index(self, product: Product) -> None:
         try:
@@ -61,6 +61,8 @@ class ProductService:
         image_urls: list[str] | None = None,
         specifications: dict[str, str] | None = None,
     ) -> Product:
+        # Fast path only; the unique SKU constraint behind repo.add is what
+        # prevents duplicates under concurrency.
         if self._repo.exists_by_sku(sku):
             raise DuplicateSkuError(sku)
 
@@ -71,7 +73,7 @@ class ProductService:
             builder = builder.with_specifications(specifications)
         product = builder.build()
 
-        self._repo.save(product)  # source of truth — if this raises, the request correctly fails
+        self._repo.add(product)  # source of truth — if this raises, the request correctly fails
         self._safe_index(product)
         self._safe_publish(
             ProductEventType.PRODUCT_CREATED.value,
@@ -89,10 +91,12 @@ class ProductService:
         return self._repo.find_by_category(category_id, limit, offset)
 
     def update_price(self, product_id: str, new_price: Decimal) -> Product:
-        product = self.get_product(product_id)
-        old_price = product.price
-        product.update_price(new_price)
-        self._persist_and_reindex(product)
+        if new_price <= 0:
+            raise InvalidPriceError(new_price)
+        old_price = self.get_product(product_id).price
+        if not self._repo.update_price(product_id, new_price):
+            raise ProductNotFoundError(product_id)
+        product = self._reindex_and_announce(product_id)
 
         self._safe_publish(
             ProductEventType.PRODUCT_PRICE_CHANGED.value,
@@ -105,11 +109,12 @@ class ProductService:
         return product
 
     def adjust_stock(self, product_id: str, delta: int) -> Product:
-        """Called by Order Management Service (via Kafka consumer, not shown
-        here) when an order is placed/cancelled, per the HLD's event flow."""
-        product = self.get_product(product_id)
-        product.adjust_stock(delta)
-        self._persist_and_reindex(product)
+        """Administrative restock or correction. Order-driven stock changes
+        go through stock reservation, not this method."""
+        if not self._repo.adjust_stock(product_id, delta):
+            current = self.get_product(product_id)
+            raise InsufficientStockError(product_id, requested=abs(delta), available=current.stock_quantity)
+        product = self._reindex_and_announce(product_id)
 
         self._safe_publish(
             ProductEventType.PRODUCT_STOCK_CHANGED.value,
@@ -122,25 +127,28 @@ class ProductService:
         return product
 
     def publish_product(self, product_id: str) -> Product:
-        product = self.get_product(product_id)
-        product.publish()
-        self._persist_and_reindex(product)
-        return product
+        if not self._repo.publish(product_id):
+            raise ProductNotFoundError(product_id)
+        return self._reindex_and_announce(product_id)
 
-    def discontinue_product(self, product_id: str) -> None:
+    def discontinue_product(self, product_id: str) -> Product:
+        if not self._repo.discontinue(product_id):
+            raise ProductNotFoundError(product_id)
         product = self.get_product(product_id)
-        product.discontinue()
-        self._repo.save(product)
         self._safe_remove_from_index(product.id)
         self._safe_publish(
             ProductEventType.PRODUCT_DISCONTINUED.value,
             ProductEvent(ProductEventType.PRODUCT_DISCONTINUED, product.id, {}),
         )
+        return product
 
-    def _persist_and_reindex(self, product: Product) -> None:
-        self._repo.save(product)  # source of truth — if this raises, the request correctly fails
+    def _reindex_and_announce(self, product_id: str) -> Product:
+        # Re-read after the atomic write so the index and the response show
+        # committed state, including changes made concurrently by others.
+        product = self.get_product(product_id)
         self._safe_index(product)
         self._safe_publish(
             ProductEventType.PRODUCT_UPDATED.value,
             ProductEvent(ProductEventType.PRODUCT_UPDATED, product.id, {"status": product.status.value}),
         )
+        return product

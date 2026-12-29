@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
+from datetime import datetime, timezone
+
 from app.domain.enums import NotificationChannel, NotificationStatus
-from app.domain.models import Notification, OrderContact, UserContact
+from app.domain.models import Notification, OrderContact, ParkedEvent, UserContact
 from app.infrastructure.db.database import Database
-from app.repository.interfaces import ContactRepository, NotificationRepository
+from app.repository.interfaces import ContactRepository, NotificationRepository, ParkedEventRepository
 
 
 def _row_to_notification(row: dict) -> Notification:
@@ -145,3 +148,64 @@ class MySQLContactRepository(ContactRepository):
             row = cursor.fetchone()
             cursor.close()
         return OrderContact(**row) if row else None
+
+
+def _row_to_parked(row: dict) -> ParkedEvent:
+    parked_at = row["parked_at"]
+    return ParkedEvent(
+        id=row["id"],
+        topic=row["topic"],
+        event=json.loads(row["event_json"]),
+        waiting_for=row["waiting_for"],
+        dedup_key=row["dedup_key"],
+        parked_at=parked_at.replace(tzinfo=timezone.utc) if parked_at.tzinfo is None else parked_at,
+    )
+
+
+class MySQLParkedEventRepository(ParkedEventRepository):
+    def __init__(self, db: Database | None = None):
+        self._db = db or Database.instance()
+
+    def park(self, parked: ParkedEvent) -> bool:
+        with self._db.connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """INSERT IGNORE INTO parked_events (id, topic, event_json, waiting_for, dedup_key, parked_at)
+                   VALUES (%s, %s, %s, %s, %s, %s)""",
+                (parked.id, parked.topic, json.dumps(parked.event), parked.waiting_for, parked.dedup_key,
+                 parked.parked_at.astimezone(timezone.utc).replace(tzinfo=None)),
+            )
+            stored = cursor.rowcount == 1
+            cursor.close()
+        return stored
+
+    def _select(self, where: str, params: tuple) -> list[ParkedEvent]:
+        with self._db.connection() as conn:
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute(f"SELECT * FROM parked_events {where}", params)
+            rows = cursor.fetchall()
+            cursor.close()
+        return [_row_to_parked(r) for r in rows]
+
+    def find_waiting_for(self, waiting_for: str, limit: int = 100) -> list[ParkedEvent]:
+        return self._select("WHERE waiting_for = %s ORDER BY parked_at LIMIT %s", (waiting_for, limit))
+
+    def find_oldest(self, limit: int = 100) -> list[ParkedEvent]:
+        return self._select("ORDER BY parked_at LIMIT %s", (limit,))
+
+    def claim(self, parked_id: str) -> bool:
+        with self._db.connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM parked_events WHERE id = %s", (parked_id,))
+            claimed = cursor.rowcount == 1
+            cursor.close()
+        return claimed
+
+    def purge_parked_before(self, cutoff: datetime) -> int:
+        with self._db.connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM parked_events WHERE parked_at < %s",
+                           (cutoff.astimezone(timezone.utc).replace(tzinfo=None),))
+            count = cursor.rowcount
+            cursor.close()
+        return count

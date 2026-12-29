@@ -9,12 +9,9 @@ fields inside `payload`, and an `occurred_at` timestamp.
 """
 from __future__ import annotations
 
-import json
-import logging
-import os
 from abc import ABC, abstractmethod
 
-logger = logging.getLogger(__name__)
+from app.infrastructure.messaging.consumer_loop import ConsumerLoop
 
 
 class NotificationEventConsumer(ABC):
@@ -30,28 +27,11 @@ class KafkaNotificationEventConsumer(NotificationEventConsumer):
         group_id: str = "notification-service-consumer",
     ):
         self._service = notification_service
-        self._bootstrap_servers = bootstrap_servers or os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
-        self._group_id = group_id
+        self.loop = ConsumerLoop(list(notification_service.topics), group_id, self._handle_message, bootstrap_servers)
 
     def start(self) -> None:
-        from kafka import KafkaConsumer
-
-        topics = self._service.topics
-        consumer = KafkaConsumer(
-            *topics,
-            bootstrap_servers=self._bootstrap_servers,
-            group_id=self._group_id,
-            value_deserializer=lambda v: json.loads(v.decode("utf-8")),
-            auto_offset_reset="earliest",
-            enable_auto_commit=True,
-        )
-        logger.info("Notification consumer started, listening on %s", ", ".join(topics))
-
-        for message in consumer:
-            self._handle_message(message.topic, message.value)
+        self.loop.install_signal_handlers()
+        self.loop.run()
 
     def _handle_message(self, topic: str, event: dict) -> None:
-        try:
-            self._service.handle_event(topic, event)
-        except Exception:
-            logger.exception("Failed to process %s event: %s", topic, event)
+        self._service.handle_event(topic, event)

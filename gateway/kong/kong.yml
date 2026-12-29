@@ -1,0 +1,106 @@
+# Kong declarative configuration (DB-less). ${JWT_SECRET} is substituted from
+# the environment at container start by entrypoint.sh, so the signing secret
+# is never stored in this file.
+#
+# Every service also verifies the token itself; the gateway is the first
+# check, not the only one. Routes that are absent here are not reachable
+# from outside: Cart's /checkout is called by Order Service directly on the
+# internal network with a service token.
+_format_version: "3.0"
+
+consumers:
+  - username: ecommerce-users
+    jwt_secrets:
+      # Kong selects this credential by the token's `iss` claim.
+      - key: ecommerce-user-management
+        secret: "${JWT_SECRET}"
+        algorithm: HS256
+
+services:
+  - name: user-management
+    url: http://user-management-service:8001
+    routes:
+      - name: users-public
+        paths:
+          - ~/api/v1/users/(register|login|refresh|logout|password-reset/request|password-reset/confirm)$
+        methods: [POST, OPTIONS]
+        strip_path: false
+        plugins:
+          # Tighter than the global limit: these endpoints accept
+          # credentials and are the target of guessing attacks.
+          - name: rate-limiting
+            config: {minute: 60, policy: local, limit_by: ip}
+      - name: users-protected
+        paths:
+          - ~/api/v1/users/[^/]+/(profile|unlock)$
+        strip_path: false
+        plugins:
+          - name: jwt
+
+  - name: product-catalog
+    url: http://product-catalog-service:8002
+    routes:
+      - name: catalog-public-read
+        paths: [/api/v1/products, /api/v1/categories, /api/v1/search]
+        methods: [GET, OPTIONS]
+        strip_path: false
+      - name: catalog-admin-write
+        paths: [/api/v1/products, /api/v1/categories]
+        methods: [POST, PATCH, PUT, DELETE]
+        strip_path: false
+        plugins:
+          - name: jwt
+
+  - name: cart
+    url: http://cart-service:8003
+    routes:
+      - name: cart
+        paths:
+          - ~/api/v1/carts/[^/]+$
+          - ~/api/v1/carts/[^/]+/items(/[^/]+)?$
+        strip_path: false
+        plugins:
+          - name: jwt
+
+  - name: orders
+    url: http://order-service:8004
+    routes:
+      - name: orders
+        paths:
+          - ~/api/v1/users/[^/]+/orders$
+          - /api/v1/orders
+        strip_path: false
+        plugins:
+          - name: jwt
+
+  - name: payments
+    url: http://payment-service:8005
+    routes:
+      - name: payments
+        paths: [/api/v1/payments]
+        strip_path: false
+        plugins:
+          - name: jwt
+
+  - name: notifications
+    url: http://notification-service:8006
+    routes:
+      - name: notifications
+        paths:
+          - ~/api/v1/users/[^/]+/notifications$
+          - /api/v1/notifications
+        strip_path: false
+        plugins:
+          - name: jwt
+
+plugins:
+  - name: rate-limiting
+    config: {minute: 600, policy: local, limit_by: ip}
+  - name: cors
+    config:
+      origins: ["http://localhost:3000"]
+      methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+      headers: [Authorization, Content-Type, Idempotency-Key]
+      max_age: 3600
+  - name: correlation-id
+    config: {header_name: X-Request-ID, generator: uuid, echo_downstream: true}

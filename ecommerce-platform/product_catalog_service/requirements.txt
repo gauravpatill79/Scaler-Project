@@ -1,6 +1,7 @@
 fastapi==0.115.0
 uvicorn[standard]==0.30.6
-pydantic==2.9.2
-mysql-connector-python==9.0.0
+pydantic==2.14.4
+confluent-kafka==2.16.2
+mysql-connector-python==26.10.0
 elasticsearch==8.15.0
-kafka-python==2.0.2
+PyJWT==2.15.1

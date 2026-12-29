@@ -37,6 +37,13 @@ class RefundNotAllowedError(DomainError):
         super().__init__(f"Payment '{payment_id}' cannot be refunded from status '{status}'")
 
 
+class OrderAlreadyCancelledError(DomainError):
+    http_status = 409
+
+    def __init__(self, order_id: str):
+        super().__init__(f"Order '{order_id}' was cancelled; it will not be charged")
+
+
 class ReceiptNotAvailableError(DomainError):
     http_status = 409
 

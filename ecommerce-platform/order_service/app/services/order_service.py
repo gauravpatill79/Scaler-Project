@@ -10,24 +10,30 @@ and logged on failure, matching the pattern used in the earlier services.
 from __future__ import annotations
 
 import logging
+import os
+from datetime import datetime, timedelta, timezone
 
 from app.domain.enums import OrderEventType, OrderStatus
 from app.domain.exceptions import (
+    ConcurrentOrderUpdateError,
+    DuplicateIdempotencyKeyError,
+    InvalidOrderStateTransitionError,
     EmptyOrderError,
     OrderNotFoundError,
     ProductNotPurchasableError,
     UnsupportedPaymentMethodError,
 )
 from app.domain.models import Order, OrderItem, ShippingAddress
+from app.infrastructure.clients.cart_client import CartServiceClient
+from app.infrastructure.clients.product_catalog_client import ProductCatalogClient
+from app.infrastructure.messaging.event_publisher import EventPublisher, OrderEvent
+from app.repository.interfaces import OrderRepository
 
 # Kept as a plain string set rather than importing Payment Service's enum —
 # the two services stay independently deployable; this is the contract
 # Order Service enforces on its side of the boundary.
 SUPPORTED_PAYMENT_METHODS = {"CARD", "NET_BANKING", "WALLET", "UPI"}
-from app.infrastructure.clients.cart_client import CartServiceClient
-from app.infrastructure.clients.product_catalog_client import ProductCatalogClient
-from app.infrastructure.messaging.event_publisher import EventPublisher, OrderEvent
-from app.repository.interfaces import OrderRepository
+TERMINAL_STATUSES = {OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.PAYMENT_FAILED}
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +45,23 @@ class OrderService:
         cart_client: CartServiceClient,
         product_client: ProductCatalogClient,
         publisher: EventPublisher,
+        auto_processing: bool | None = None,
+        payment_timeout_minutes: int | None = None,
     ):
         self._repo = repo
         self._cart_client = cart_client
         self._product_client = product_client
         self._publisher = publisher
+        # Fulfilment policy: a paid order goes straight to PROCESSING; admins
+        # then mark it SHIPPED and DELIVERED.
+        self._auto_processing = (
+            os.getenv("ORDER_AUTO_PROCESSING", "true").lower() == "true" if auto_processing is None else auto_processing
+        )
+        self._payment_timeout = timedelta(
+            minutes=payment_timeout_minutes
+            if payment_timeout_minutes is not None
+            else int(os.getenv("ORDER_PAYMENT_TIMEOUT_MINUTES", "30"))
+        )
 
     def _safe_publish(self, topic: str, event: OrderEvent) -> None:
         try:
@@ -57,9 +75,16 @@ class OrderService:
         except Exception:
             logger.exception("Order placed for user %s but Cart Service checkout call failed", user_id)
 
-    def place_order(self, user_id: str, address: ShippingAddress, payment_method: str) -> Order:
+    def place_order(
+        self, user_id: str, address: ShippingAddress, payment_method: str, idempotency_key: str | None = None
+    ) -> Order:
         if payment_method not in SUPPORTED_PAYMENT_METHODS:
             raise UnsupportedPaymentMethodError(payment_method)
+
+        if idempotency_key:
+            existing = self._repo.find_by_idempotency_key(user_id, idempotency_key)
+            if existing is not None:
+                return existing
 
         cart = self._cart_client.get_cart(user_id)
         if not cart.items:
@@ -68,7 +93,11 @@ class OrderService:
         order_items: list[OrderItem] = []
         for cart_item in cart.items:
             product = self._product_client.get_product(cart_item.product_id)
-            if not product.is_purchasable:
+            # Early rejection only: the stock reservation on order.created is
+            # the binding check and cancels the order if stock ran out since.
+            if not product.is_purchasable or (
+                product.stock_quantity is not None and cart_item.quantity > product.stock_quantity
+            ):
                 raise ProductNotPurchasableError(cart_item.product_id)
             order_items.append(
                 OrderItem(
@@ -79,8 +108,18 @@ class OrderService:
                 )
             )
 
-        order = Order(user_id=user_id, items=order_items, address=address, payment_method=payment_method)
-        self._repo.save(order)  # source of truth — if this raises, the request correctly fails
+        order = Order(
+            user_id=user_id,
+            items=order_items,
+            address=address,
+            payment_method=payment_method,
+            idempotency_key=idempotency_key,
+        )
+        try:
+            self._repo.add(order)  # source of truth — if this raises, the request correctly fails
+        except DuplicateIdempotencyKeyError:
+            # A concurrent request with the same key won; return its order.
+            return self._repo.find_by_idempotency_key(user_id, idempotency_key)
 
         self._safe_cart_checkout(user_id)
         self._safe_publish(
@@ -116,10 +155,12 @@ class OrderService:
     def list_orders(self, user_id: str, limit: int = 50, offset: int = 0) -> list[Order]:
         return self._repo.find_by_user(user_id, limit, offset)
 
-    def _transition_and_save(self, order: Order, target: OrderStatus, event_type: OrderEventType, extra_payload: dict | None = None) -> Order:
+    def _transition_and_save(
+        self, order: Order, target: OrderStatus, event_type: OrderEventType, extra_payload: dict | None = None
+    ) -> Order:
         previous_status = order.status
         order.transition_to(target)
-        self._repo.save(order, previous_status=previous_status)
+        self._repo.transition(order, previous_status)
         self._safe_publish(
             event_type.value,
             OrderEvent(event_type, order.id, extra_payload or {}),
@@ -128,11 +169,49 @@ class OrderService:
 
     def handle_payment_confirmed(self, order_id: str) -> Order:
         order = self.get_order(order_id)
-        return self._transition_and_save(order, OrderStatus.PAID, OrderEventType.ORDER_PAID)
+        if order.status in TERMINAL_STATUSES or order.status in (OrderStatus.PROCESSING, OrderStatus.SHIPPED):
+            # Already past payment (a redelivery), or cancelled: Payment
+            # Service refunds a charge for a cancelled order itself.
+            logger.info("Ignoring payment confirmation for order %s in status %s", order_id, order.status.value)
+            return order
+        if order.status == OrderStatus.PENDING_PAYMENT:
+            order = self._transition_and_save(order, OrderStatus.PAID, OrderEventType.ORDER_PAID)
+        # Also reached when a previous delivery stopped between the two
+        # transitions, so the order does not stay PAID forever.
+        if self._auto_processing and order.status == OrderStatus.PAID:
+            order = self._transition_and_save(order, OrderStatus.PROCESSING, OrderEventType.ORDER_PROCESSING)
+        return order
+
+    def expire_unpaid_orders(self, limit: int = 100) -> str | None:
+        """Cancels orders still awaiting payment after the timeout. The
+        resulting order.cancelled releases the stock hold and makes Payment
+        refuse, or refund, a late charge. Returns a summary when it did work."""
+        cutoff = datetime.now(timezone.utc) - self._payment_timeout
+        expired = 0
+        for order in self._repo.find_pending_payment_before(cutoff, limit):
+            try:
+                self._transition_and_save(order, OrderStatus.CANCELLED, OrderEventType.ORDER_CANCELLED)
+                expired += 1
+            except (ConcurrentOrderUpdateError, InvalidOrderStateTransitionError):
+                # Paid or cancelled in the meantime; nothing to expire.
+                continue
+        return f"cancelled {expired} unpaid orders older than {self._payment_timeout}" if expired else None
 
     def handle_payment_failed(self, order_id: str) -> Order:
         order = self.get_order(order_id)
+        if order.status in TERMINAL_STATUSES:
+            logger.info("Ignoring payment failure for order %s in status %s", order_id, order.status.value)
+            return order
         return self._transition_and_save(order, OrderStatus.PAYMENT_FAILED, OrderEventType.ORDER_PAYMENT_FAILED)
+
+    def handle_stock_reservation_failed(self, order_id: str) -> Order:
+        """The catalog could not reserve every item. Cancelling publishes
+        order.cancelled, which makes Payment refund or refuse the charge."""
+        order = self.get_order(order_id)
+        if order.status in TERMINAL_STATUSES or order.status == OrderStatus.SHIPPED:
+            logger.info("Ignoring stock reservation failure for order %s in status %s", order_id, order.status.value)
+            return order
+        return self._transition_and_save(order, OrderStatus.CANCELLED, OrderEventType.ORDER_CANCELLED)
 
     def start_processing(self, order_id: str) -> Order:
         order = self.get_order(order_id)

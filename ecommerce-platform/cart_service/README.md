@@ -1,112 +1,73 @@
-# Cart Service — LLD
+# Cart Service
 
-Implements PRD section 3 (Cart & Checkout: add to cart, cart review, the
-cart side of checkout), as the `Cart Service` from the HLD. Language:
-Python 3.11+. Framework: FastAPI. System of record: MongoDB. Cache: Redis.
-Events: Kafka. Depends on Product Catalog Service over HTTP.
+Shopping carts: PRD 3.1, 3.2 and the cart side of 3.3. MongoDB is the system of record (one document per user), with Redis as a cache-aside layer (`cart:{user_id}`, 30 minutes).
 
 ## Layers
 
 ```
 app/
-  domain/          Cart (aggregate root), CartItem, enums, exceptions
-  repository/       interfaces + mongo_repository.py (system of record)
-  infrastructure/   db/ (MongoDB), cache/ (Redis), clients/ (Product Catalog HTTP adapter), messaging/ (Kafka)
-  services/         CartService — cache-aside orchestration
-  api/              FastAPI routes, pydantic DTOs, dependency wiring (DI root)
+  domain/          entities, enums, exceptions (no framework imports)
+  repository/      interfaces + mongo_repository.py (MongoDB `cart_service_db`)
+  infrastructure/  db/ (MongoDB, index creation), cache/ (Redis), clients/ (Product Catalog over HTTP), messaging/ (publisher, consume loop, catalog consumer)
+  services/        use cases
+  api/             routes, DTOs, dependencies.py (composition root), security.py (token checks)
+  main.py          FastAPI app, /health, /ready; consumer.py (catalog-sync worker)
+migrations/        none (MongoDB; indexes created at startup)
+tests/             unit/, contract/, integration/ (marked `integration`)
 ```
 
-## PRD requirement -> component map
+## Endpoints
 
-| PRD ID | Requirement | Component |
+| Method and path | Access | Purpose |
 |---|---|---|
-| 3.1 | Add to cart | `CartService.add_item` — validates against Product Catalog Service first |
-| 3.2 | Cart review (items, price, quantity, total) | `Cart.subtotal()`, `Cart.item_count()`, `GET /carts/{user_id}` |
-| 3.3 | Checkout (cart side) | `CartService.mark_checked_out` — Order Management Service calls this to start checkout |
+| `GET /api/v1/carts/{user_id}` | owner, or internal service token | Lines with price, quantity, line total and availability; subtotal |
+| `POST /api/v1/carts/{user_id}/items` | owner | Add (quantity checked against stock) |
+| `PATCH`, `DELETE /api/v1/carts/{user_id}/items/{product_id}` | owner | Change quantity; remove |
+| `DELETE /api/v1/carts/{user_id}` | owner | Clear |
+| `POST /api/v1/carts/{user_id}/checkout` | internal service token only; not routed by the gateway | Called by Order after saving the order; empties the cart |
 
-## Design patterns used
+## Events
 
-- **Aggregate root (DDD)** — `Cart` owns all mutation of its `CartItem`
-  list; invariants (one entry per product, quantity >= 1) are enforced in
-  one place, not scattered across the service layer.
-- **Repository** — `CartRepository` abstracts MongoDB; `MongoCartRepository` is the implementation.
-- **Cache-Aside** — `CartCache` (Redis) sits in front of `CartRepository`.
-  Reads check cache first, fall back to Mongo on a miss, then repopulate the
-  cache. Writes always go to Mongo first, then refresh the cache.
-- **Adapter / Anti-Corruption Layer** — `ProductCatalogClient` isolates
-  Cart Service's domain model from Product Catalog Service's HTTP response
-  shape; only `HttpProductCatalogClient` knows about HTTP status codes or JSON field names.
-- **Observer / Pub-Sub** — `EventPublisher` -> Kafka, matching the HLD's
-  "Cart Service produces a message to Kafka" flow (Part 2).
-- **DTO** — `api/schemas.py` pydantic models, separate from `domain/models.py`.
-- **Dependency Injection** — every service receives interfaces via its
-  constructor; `api/dependencies.py` is the sole composition root.
+Published:
+- `cart.item_added`
+- `cart.item_removed`
+- `cart.item_quantity_updated`
+- `cart.cleared`
+- `cart.checked_out`
 
-## SOLID
+Consumed by the worker:
+- `product.price_changed`: line prices follow the catalog.
+- `product.discontinued` and `product.stock_changed`: lines are flagged with `unavailable_reason`.
 
-- **S**RP: `CartService` handles cart mutation only — product validity
-  lives in Product Catalog Service, reached through `ProductCatalogClient`, not duplicated here.
-- **O**CP: swapping Redis for Memcached, or MongoDB for DynamoDB, means a
-  new `CartCache` / `CartRepository` implementation, no service changes.
-- **L**SP: `InMemoryCartCache` and `InMemoryProductCatalogClient` are
-  drop-in substitutes for their real implementations in tests.
-- **I**SP: `CartCache` (3 methods) and `ProductCatalogClient` (1 method)
-  stay narrow and specific to what `CartService` actually needs.
-- **D**IP: `CartService` depends on `CartRepository`, `CartCache`,
-  `ProductCatalogClient`, `EventPublisher` interfaces, never on `pymongo`, `redis`, or `httpx` directly.
+## Behaviour
 
-## Resilience: Mongo is the only write that can fail a request
+- Optimistic concurrency: Every document has a `version`; a save matches the version that was read, and a conflicting change is applied again to fresh data. A concurrent first write for the same user fails on the unique `user_id` index.
+- Checkout: Checkout empties the cart, so items are never ordered twice. The next add reopens it as ACTIVE.
+- Abandoned carts: The worker marks ACTIVE, non-empty carts untouched for `CART_ABANDON_AFTER_DAYS` as ABANDONED; they reopen with their items on the next add.
+- Cache failures: Cache errors never fail a request; MongoDB is authoritative.
 
-Same pattern as Product Catalog Service. `CartService` calls
-`self._repo.save(cart)` unguarded — if that raises, the request correctly
-fails. Every cache write/invalidate and every Kafka publish is wrapped in
-try/except and logged, never raised. `get_cart` also catches a cache read
-failure and falls back to Mongo directly.
+## Patterns
 
-This was verified directly: with both the cache and the event publisher
-replaced by implementations that always raise `ConnectionError`,
-`add_item`, `get_cart`, `update_quantity`, and `mark_checked_out` all
-completed successfully using the Mongo-equivalent store as the source of truth.
+- Aggregate root: `Cart`.
+- Cache-aside: Redis.
+- Adapter: the catalog client.
+- Repository: interfaces in `repository/interfaces.py`.
+- Observer: Kafka.
 
-## Price snapshotting
+## Configuration
 
-`CartItem.price_snapshot` is captured at add-time from Product Catalog
-Service and refreshed every time the same product is added again. This
-means a cart can briefly hold a stale price if the catalog price changes
-between add-to-cart and checkout. Order Management Service is expected to
-re-validate price and stock against Product Catalog Service at checkout
-time rather than trusting the cart snapshot as final — this is called out
-here so that re-validation isn't skipped when Order Service is built.
+`MONGO_URI`, `MONGO_DB_NAME`, `REDIS_HOST`, `REDIS_PORT`, `PRODUCT_CATALOG_SERVICE_URL`, `CART_ABANDON_AFTER_DAYS`, `KAFKA_BOOTSTRAP_SERVERS`, `JWT_SECRET`, `INTERNAL_JWT_SECRET`.
 
-## Kafka events published
+## Run and test
 
-| Event | Topic | Consumed by (future) |
-|---|---|---|
-| `cart.item_added` | `cart.item_added` | Analytics, abandoned-cart reminders |
-| `cart.item_removed` | `cart.item_removed` | Analytics |
-| `cart.item_quantity_updated` | `cart.item_quantity_updated` | Analytics |
-| `cart.cleared` | `cart.cleared` | Analytics |
-| `cart.checked_out` | `cart.checked_out` | Order Management Service |
+The service runs inside the compose stack (`docker compose up --build -d --wait` at the repository root) and is reached through the gateway at `http://localhost:8000`.
 
-## Run locally
+To run its tests in isolation (each service needs its own process, because every service's package is `app`):
 
-```bash
-pip install -r requirements.txt
-mongosh cart_service_db app/infrastructure/db/mongo_init.js
-export MONGO_URI=mongodb://localhost:27017 MONGO_DB_NAME=cart_service_db
-export REDIS_HOST=localhost
-export PRODUCT_CATALOG_SERVICE_URL=http://localhost:8002
-uvicorn app.main:app --reload --port 8003
+```powershell
+cd ecommerce-platform\cart_service
+..\..\.venv\Scripts\python.exe -m pytest -q                 # unit + contract
+..\..\.venv\Scripts\python.exe -m pytest -q -m integration  # needs the stack
 ```
 
-## Deliberate simplifications
-
-- No abandoned-cart cleanup job in this pass — `mongo_init.js` creates the
-  `{status, updated_at}` index such a job would need, but the job itself
-  (an hourly consumer marking old `ACTIVE` carts as `ABANDONED`) is not built here.
-- `mark_checked_out` only flips cart status and publishes an event; actual
-  order creation, stock reservation, and payment are Order Management
-  Service's responsibility once that service exists.
-- Cart-merge-on-login (anonymous cart + authenticated cart reconciliation)
-  is out of scope for this pass — `user_id` is assumed to already be a
-  resolved, authenticated identity by the time requests reach this service.
+`.\scripts\test.ps1` at the repository root creates `.venv` and runs every service.

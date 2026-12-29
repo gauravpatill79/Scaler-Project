@@ -12,11 +12,12 @@ README already documents for this service to honor.
 """
 from __future__ import annotations
 
-import json
 import logging
-import os
 from abc import ABC, abstractmethod
 from decimal import Decimal
+
+from app.domain.exceptions import DomainError
+from app.infrastructure.messaging.consumer_loop import ConsumerLoop
 
 logger = logging.getLogger(__name__)
 
@@ -30,34 +31,28 @@ class OrderEventConsumer(ABC):
 
 
 class KafkaOrderEventConsumer(OrderEventConsumer):
-    def __init__(self, payment_service, bootstrap_servers: str | None = None, group_id: str = "payment-service-order-consumer"):
+    def __init__(
+        self,
+        payment_service,
+        bootstrap_servers: str | None = None,
+        group_id: str = "payment-service-order-consumer",
+    ):
         self._payment_service = payment_service
-        self._bootstrap_servers = bootstrap_servers or os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
-        self._group_id = group_id
+        self.loop = ConsumerLoop([ORDER_CREATED_TOPIC, ORDER_CANCELLED_TOPIC], group_id, self._handle_message,
+                                 bootstrap_servers)
 
     def start(self) -> None:
-        from kafka import KafkaConsumer
-
-        consumer = KafkaConsumer(
-            ORDER_CREATED_TOPIC,
-            ORDER_CANCELLED_TOPIC,
-            bootstrap_servers=self._bootstrap_servers,
-            group_id=self._group_id,
-            value_deserializer=lambda v: json.loads(v.decode("utf-8")),
-            auto_offset_reset="earliest",
-            enable_auto_commit=True,
-        )
-        logger.info("Order event consumer started, listening on %s and %s", ORDER_CREATED_TOPIC, ORDER_CANCELLED_TOPIC)
-
-        for message in consumer:
-            self._handle_message(message.topic, message.value)
+        self.loop.install_signal_handlers()
+        self.loop.run()
 
     def _handle_message(self, topic: str, event: dict) -> None:
+        """Both handlers are idempotent per order, so the loop's retries
+        cannot charge or refund twice. Domain errors are final outcomes (for
+        example, refusing to charge a cancelled order), not failures."""
         order_id = event.get("order_id")
         if not order_id:
             logger.error("Received %s event with no order_id: %s", topic, event)
             return
-
         try:
             if topic == ORDER_CREATED_TOPIC:
                 payload = event.get("payload", {})
@@ -69,6 +64,6 @@ class KafkaOrderEventConsumer(OrderEventConsumer):
                     method=payload["payment_method"],
                 )
             elif topic == ORDER_CANCELLED_TOPIC:
-                self._payment_service.refund_payment(order_id)
-        except Exception:
-            logger.exception("Failed to process %s event for order %s", topic, order_id)
+                self._payment_service.handle_order_cancelled(order_id)
+        except DomainError as exc:
+            logger.info("Not processing %s for order %s: %s", topic, order_id, exc)

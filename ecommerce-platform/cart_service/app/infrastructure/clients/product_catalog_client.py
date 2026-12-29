@@ -22,6 +22,7 @@ class ProductSnapshot:
     price: Decimal
     currency: str
     is_purchasable: bool
+    stock_quantity: int | None = None
 
 
 class ProductCatalogClient(ABC):
@@ -57,6 +58,7 @@ class HttpProductCatalogClient(ProductCatalogClient):
             price=Decimal(str(body["price"])),
             currency=body["currency"],
             is_purchasable=is_purchasable,
+            stock_quantity=body["stock_quantity"],
         )
 
 

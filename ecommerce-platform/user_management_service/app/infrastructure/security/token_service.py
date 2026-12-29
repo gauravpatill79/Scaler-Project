@@ -17,6 +17,10 @@ class TokenService(ABC):
     @abstractmethod
     def decode(self, token: str) -> dict: ...
 
+    @property
+    @abstractmethod
+    def access_ttl_seconds(self) -> int: ...
+
 
 class JWTTokenService(TokenService):
     """Stateless auth tokens. Session revocation, if needed, is handled by
@@ -26,15 +30,24 @@ class JWTTokenService(TokenService):
 
     def __init__(self, secret: str | None = None, algorithm: str = "HS256", ttl_minutes: int = 30):
         self._secret = secret or os.getenv("JWT_SECRET", "change-me-in-production")
+        # The API gateway's JWT plugin selects the signing credential by the
+        # `iss` claim, so every access token names this issuer.
+        self._issuer = os.getenv("JWT_ISSUER", "ecommerce-user-management")
         self._algorithm = algorithm
         self._ttl_minutes = ttl_minutes
+
+    @property
+    def access_ttl_seconds(self) -> int:
+        return self._ttl_minutes * 60
 
     def issue_access_token(self, user: User) -> str:
         now = datetime.now(timezone.utc)
         payload = {
+            "iss": self._issuer,
             "sub": user.id,
             "email": user.email,
             "status": user.status.value,
+            "role": user.role.value,
             "iat": now,
             "exp": now + timedelta(minutes=self._ttl_minutes),
         }
